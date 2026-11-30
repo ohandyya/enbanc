@@ -149,7 +149,14 @@ async def main() -> list[Hearing[OffersHookah]]:
                     print(f"    - {page}")
             case Undecided(reason=reason):
                 print(f"  UNDECIDED: the {reason} ran out before a ruling.")
-        print(f"  ({hearing.rounds} round(s), cost ${hearing.usage.cost})")
+        # 7. What it cost. `usage.cost` is the models' spend — `None` when genai-prices does
+        #    not know the model, which means unpriced, not free. `tool_cost` is what the
+        #    searches reported. `cost` is the two added: everything that could be priced.
+        llm_cost = "unpriced" if hearing.usage.cost is None else f"${hearing.usage.cost}"
+        print(f"  Rounds:        {hearing.rounds}")
+        print(f"  LLM cost:      {llm_cost}")
+        print(f"  Tool cost:     ${hearing.tool_cost}")
+        print(f"  Total cost:    ${hearing.cost}")
 
     # Returned so `tests/e2e/` can run this exact file and check each hearing.
     return hearings
