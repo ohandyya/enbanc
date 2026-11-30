@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-11-30
+
+### Added
+- Advocate tools can report what a call cost. A tool returns PydanticAI's
+  `ToolReturn` with `metadata={"cost": ...}`, or declares a fixed per-call price
+  with `Tool(fn, metadata={"cost": ...})`. A tool that states neither costs
+  nothing, so existing programs behave as before. A call that fails, retries or
+  times out is still charged; a call rejected for invalid arguments is not.
+- `Hearing` gains `tool_cost_by_advocate`, `tool_cost` and `cost` (model plus
+  tool spend), and `ProceedingFailed` gains the same fields. A hearing
+  serialized by 0.1.x still loads.
+- `enbanc.tools.web_search` reports Tavily's charge for each search, read from
+  the credits Tavily says it used. The factory takes a `credit_price`
+  (default `Decimal("0.008")`), validated when the tool is built. A response
+  with no usage figure is charged one credit rather than treated as free.
+- `docs/design/cost.md` now owns the cost rules, and the guides print the split
+  between model and tool cost.
+
+### Changed
+- A budget's `cost_limit` now counts tool spend as well as model spend. A
+  program that uses `web_search` under a `cost_limit` may reach its limit
+  sooner than on 0.1.1, because Tavily's charge now counts toward it.
+
 ## [0.1.1] - 2026-11-13
 
 No change to the library: the code in this release is identical to `0.1.0`.
