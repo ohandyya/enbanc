@@ -415,7 +415,7 @@ check is the one `0.1.x` runs.
 `web_search` reports what each search cost, from Tavily's own account of it:
 
 ```python
-web_search(api_key, *, max_results=5, credit_price=Decimal("0.008"))
+web_search(api_key, *, max_results=5, search_depth="basic", credit_price=Decimal("0.008"))
 ```
 
 **Tavily bills in credits, and says how many a request used.** `web_search`
@@ -423,8 +423,10 @@ asks for that by sending `include_usage=True`, reads `usage.credits` off the
 response, and returns
 `ToolReturn(return_value=sources, metadata={"cost": credits * credit_price})`.
 The flag adds a top-level `usage` key and changes nothing about the results.
-**A response with no `usage` is charged one credit**, the price of the basic
-search `web_search` makes.
+**A response with no `usage` is charged Tavily's list price for the search
+`web_search` made**: one credit at `search_depth="basic"`, two at `"advanced"`.
+The table is consulted only when Tavily did not say; a reported figure always
+wins. See [`0049`](../decisions/0049-web-search-takes-a-search-depth.md).
 
 **`credit_price` is the caller's**, because what a credit costs depends on the
 Tavily plan, and `enbanc` cannot know it. `Decimal("0.008")` is an assumed

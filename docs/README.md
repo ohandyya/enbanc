@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Documentation
@@ -126,6 +126,7 @@ and its table for the order they land in.
 | [`decisions/0046-a-budget-counts-tool-spend.md`](./decisions/0046-a-budget-counts-tool-spend.md) | Why `cost_limit` governs model cost plus tool cost, why the unpriceable-model warning reads the model total alone, and why a separate tool limit and a mid-round stop were rejected |
 | [`decisions/0047-a-failed-tool-call-is-charged-its-declared-price.md`](./decisions/0047-a-failed-tool-call-is-charged-its-declared-price.md) | Why every call that reached a tool is charged its declared price however it ended — a retry, an exception, a cancellation — why a call that never reached it is not, and why free failures and finer rules were rejected |
 | [`decisions/0048-web-search-reports-what-tavily-charged.md`](./decisions/0048-web-search-reports-what-tavily-charged.md) | Why `web_search` asks Tavily for the credits a search used and reports them at a caller-settable price per credit, on by default, and why a flat declared price, an off-by-default price and a credit table inside `enbanc` were rejected |
+| [`decisions/0049-web-search-takes-a-search-depth.md`](./decisions/0049-web-search-takes-a-search-depth.md) | Why `web_search` takes a caller-set `search_depth` of `"basic"` or `"advanced"`, always sent, why the model does not choose it, and why the no-`usage` fallback is charged by depth |
 
 ### Guides — user-facing how-to
 
