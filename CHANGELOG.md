@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `enbanc.tools.web_search` takes a `search_depth` of `"basic"` (the default)
+  or `"advanced"`, sent to Tavily on every search. Any other value is refused
+  when the tool is built. An advanced search whose response carries no usage
+  figure is charged two credits rather than one.
+
 ## [0.1.2] - 2026-11-30
 
 ### Added

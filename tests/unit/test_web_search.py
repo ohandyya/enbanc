@@ -39,7 +39,7 @@ from enbanc.tools import web_search
 
 def _live_response() -> dict[str, Any]:
     """One live Tavily response, recorded against `tavily-python` 0.8.1 by a
-    `search(query, max_results=…, include_usage=True)` passing nothing else.
+    `search(query, max_results=…, include_usage=True)` passing nothing else (a basic search).
 
     Every per-result field the service returns is here, and every one the tool drops is here
     too, so the mapping is exercised against what it will really be handed.
@@ -167,21 +167,46 @@ async def test_nothing_tavily_returned_beside_the_three_fields_survives(
     ] * 3
 
 
-async def test_the_request_carries_the_query_the_count_and_the_usage_flag_and_nothing_else(
+async def test_the_request_carries_the_query_depth_count_and_usage_flag_and_nothing_else(
     tavily: FakeTavily,
 ) -> None:
     """ "Nothing that changes the results" is a claim about the *request*, and this is where
     it is checked. Every response-shaping parameter defaults to `None` and is stripped from
     the body, so asking for nothing is how `raw_content`, `favicon` and the top-level
-    `answer` are declined. `include_usage` is the one thing asked for: it adds `usage`, which
-    is read for the cost and never ledgered."""
+    `answer` are declined. `search_depth` is sent even at Tavily's own default, so the request
+    names the search being paid for. `include_usage` adds `usage`, which is read for the cost
+    and never ledgered."""
     await web_search(api_key="tvly-test")("schedule c net profit")
 
     assert tavily.request() == {
         "query": "schedule c net profit",
+        "search_depth": "basic",
         "max_results": 5,
         "include_usage": True,
     }
+
+
+async def test_search_depth_defaults_to_basic_and_a_factory_keyword_reaches_tavily(
+    tavily: FakeTavily,
+) -> None:
+    """A lever on spend, so the caller's and not the model's."""
+    await web_search(api_key="tvly-test")("q")
+    await web_search(api_key="tvly-test", search_depth="advanced")("q")
+
+    assert tavily.request(0)["search_depth"] == "basic"
+    assert tavily.request(1)["search_depth"] == "advanced"
+
+
+@pytest.mark.parametrize("depth", ["fast", "Advanced", "", None])
+def test_a_search_depth_that_is_not_one_is_refused_when_the_factory_is_called(
+    tavily: FakeTavily, depth: Any
+) -> None:
+    """The `Literal` is not enforced at runtime, so the factory enforces it — at the line that
+    wrote it, not at the first search, and before a client is built."""
+    with pytest.raises(ValueError, match="search_depth"):
+        web_search(api_key="tvly-test", search_depth=depth)
+
+    assert tavily.api_keys == []
 
 
 async def test_the_key_reaches_the_client_and_one_client_serves_every_call(
@@ -354,6 +379,33 @@ async def test_a_response_that_does_not_say_is_charged_one_credit(
 
     assert result.metadata == {"cost": Decimal("0.01")}
     assert len(sources_of(result)) == 3
+
+
+async def test_an_advanced_search_that_does_not_say_is_charged_two_credits(
+    tavily: FakeTavily,
+) -> None:
+    """The fallback is the price of the search the tool made, at its depth — charging an
+    advanced search as a basic one would understate the spend by half."""
+    response = _live_response()
+    del response["usage"]
+    tavily.response = response
+
+    result = await web_search(
+        api_key="tvly-test", search_depth="advanced", credit_price=Decimal("0.01")
+    )("q")
+
+    assert result.metadata == {"cost": Decimal("0.02")}
+
+
+async def test_a_reported_figure_wins_over_the_depth(tavily: FakeTavily) -> None:
+    """The depth table is consulted only when Tavily did not say."""
+    tavily.response["usage"] = {"credits": 3}
+
+    result = await web_search(
+        api_key="tvly-test", search_depth="advanced", credit_price=Decimal("0.01")
+    )("q")
+
+    assert result.metadata == {"cost": Decimal("0.03")}
 
 
 async def test_a_zero_credit_price_reports_zero(tavily: FakeTavily) -> None:

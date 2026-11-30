@@ -18,6 +18,7 @@ rather than PydanticAI's `tavily_search_tool`.
 
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
+from typing import Literal, get_args
 
 from pydantic_ai import ToolReturn
 from tavily import AsyncTavilyClient
@@ -25,12 +26,19 @@ from tavily import AsyncTavilyClient
 from .._cost import COST_KEY, as_cost
 from .._evidence import Source
 
-#: What a response with no `usage` is charged: the basic search this tool makes.
-_FALLBACK_CREDITS = 1
+SearchDepth = Literal["basic", "advanced"]
+
+#: What a response with no `usage` is charged: Tavily's list price for the search this tool
+#: made, at the depth it was asked for. Consulted only when Tavily did not say.
+_FALLBACK_CREDITS: dict[SearchDepth, int] = {"basic": 1, "advanced": 2}
 
 
 def web_search(
-    api_key: str, *, max_results: int = 5, credit_price: Decimal = Decimal("0.008")
+    api_key: str,
+    *,
+    max_results: int = 5,
+    search_depth: SearchDepth = "basic",
+    credit_price: Decimal = Decimal("0.008"),
 ) -> Callable[[str], Awaitable[ToolReturn]]:
     """Build a web search tool bound to a Tavily key.
 
@@ -41,6 +49,12 @@ def web_search(
     verbatim — so putting the count in front of the model would hand that lever to the
     participant whose context it exists to bound. Five rather than Tavily's own default of
     ten, for the reason `raw_content` is refused.
+
+    **`search_depth` is the caller's too**, `"basic"` or `"advanced"`, and for a sharper
+    reason: it is a lever on spend. An advanced search costs Tavily two credits to basic's
+    one, so in front of the model it would let a participant double what a hearing costs.
+    It is always sent, `"basic"` included, so the request names the search being paid for.
+    Any other value is refused when the factory is called.
 
     **Each search reports what Tavily charged**: the credits its response says it used, times
     `credit_price`, as `ToolReturn(return_value=sources, metadata={"cost": ...})`. The price
@@ -62,6 +76,13 @@ def web_search(
     # is held to anyway; applying it here moves the error from the first search to the line
     # that wrote the price.
     price = as_cost(credit_price)
+    # The annotation is a Literal, which nothing enforces at runtime; without this a typo
+    # would reach Tavily on the first search and end the round there.
+    if search_depth not in get_args(SearchDepth):
+        raise ValueError(
+            f"search_depth must be one of {get_args(SearchDepth)}, not {search_depth!r}"
+        )
+    fallback_credits = _FALLBACK_CREDITS[search_depth]
 
     # One client per factory call, shared by every call the tool makes — the rule
     # evidence.md ("What tools may do") gives users, and the default tool is an example of
@@ -79,7 +100,9 @@ def web_search(
     async def web_search(query: str) -> ToolReturn:
         """Search the web and return the results, most relevant first."""
         # `include_usage` adds a top-level `usage` object and changes nothing in `results`.
-        response = await client.search(query, max_results=max_results, include_usage=True)
+        response = await client.search(
+            query, search_depth=search_depth, max_results=max_results, include_usage=True
+        )
         sources: list[Source] = []
         for result in response.get("results", []):
             reference = result.get("url")
@@ -94,18 +117,19 @@ def web_search(
                 # cannot be cited is not the thing the ledger was built to hold.
                 continue
             # `score`, `id`, `raw_content` and the top-level `answer` are dropped here by
-            # not being read. The request asked for none of them either — it asks only for
-            # `usage`, which is read below and never ledgered: every
+            # not being read. The request asked for none of them either — beyond the depth,
+            # it asks only for `usage`, which is read below and never ledgered: every
             # response-shaping parameter on `search` defaults to None and is stripped from
             # the body before it is sent, so the tool suppresses nothing — it declines to
             # ask. `raw_content` still arrives, as a null; a key whose value is None is
             # dropped by the same code that drops a key that never came.
             sources.append(Source(reference=reference, content=content, label=result.get("title")))
         # No `usage`, or one without `credits`, means Tavily did not say — charged as the
-        # basic search this tool makes rather than as free, which would understate a budget.
+        # search this tool made, at its depth, rather than as free, which would understate a
+        # budget.
         credits = (response.get("usage") or {}).get("credits")
         if credits is None:
-            credits = _FALLBACK_CREDITS
+            credits = fallback_credits
         return ToolReturn(return_value=sources, metadata={COST_KEY: credits * price})
 
     return web_search

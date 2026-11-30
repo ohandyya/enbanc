@@ -7,9 +7,9 @@ where the cost is read from — this is what says so.
 
 It asserts shape rather than content. A search engine is free to return different pages next
 week, and a test that pinned one would fail for a reason that is not a defect. The one figure
-it does pin is the credit count, because a basic search costing one credit is the premise of
-the fallback `docs/design/cost.md` ("The default tool's cost") charges when `usage` is absent
-— a premise to observe, not assume.
+it does pin is the credit count, because a basic search costing one credit and an advanced one
+two is the premise of the fallback `docs/design/cost.md` ("The default tool's cost") charges
+when `usage` is absent — a premise to observe, not assume.
 
 **The provider is named here and nowhere else in the harness.** ADR 0018 fixed Tavily as the
 library's search client, so naming it names something already decided — unlike the model,
@@ -60,3 +60,15 @@ async def test_a_real_search_returns_citable_sources(
     (response,) = responses
     assert response["usage"] == {"credits": 1}, "a basic search no longer costs one credit"
     assert result.metadata == {"cost": Decimal("0.008")}
+
+
+async def test_an_advanced_search_costs_two_credits(
+    tavily_api_key: str, closed_after: None
+) -> None:
+    """The other half of the fallback's premise. Asserted on the reported cost alone: the
+    figure is Tavily's own `usage.credits` times the price, so it pins the credit count."""
+    result = await web_search(
+        api_key=tavily_api_key, max_results=1, search_depth="advanced", credit_price=Decimal(1)
+    )("IRS Schedule C net profit")
+
+    assert result.metadata == {"cost": Decimal(2)}, "an advanced search no longer costs two credits"

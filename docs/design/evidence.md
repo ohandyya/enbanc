@@ -573,12 +573,13 @@ The rest of the response never reaches the ledger:
   search's cost and goes no further, and asking for it changes nothing in the
   results.
 
-`web_search` therefore sends `query`, `max_results` and `include_usage`, and
-nothing that changes the results.
+`web_search` therefore sends `query`, `search_depth`, `max_results` and
+`include_usage`, and nothing else that changes the results.
 
-**`max_results` is the factory's, not the model's**, and the signature is
-`web_search(api_key, *, max_results=5, credit_price=Decimal("0.008"))` —
-`credit_price` is the subject of [`cost.md`](./cost.md#the-default-tools-cost),
+**`max_results` and `search_depth` are the factory's, not the model's**, and the
+signature is
+`web_search(api_key, *, max_results=5, search_depth="basic", credit_price=Decimal("0.008"))`
+— `credit_price` is the subject of [`cost.md`](./cost.md#the-default-tools-cost),
 and the rest is the shape
 [`docstore_search(client, *, limit=5)`](#step-3--a-factory-when-the-tool-needs-configuration)
 already has, since these are the same kind of object. How much lands in the
@@ -588,6 +589,16 @@ Five rather than Tavily's own default of ten, for the reason `raw_content` is
 refused: every result that comes back is recorded verbatim, so the count is a
 decision about the size of the record and not about search quality. The default
 is why `web_search(api_key=...)` is the whole call everywhere it appears.
+
+**`search_depth` is `"basic"` or `"advanced"`**, and is the one lever that is
+about search quality: an advanced search returns more relevant snippets for the
+same count. It stays with the caller because it is also a lever on spend — an
+advanced search costs two credits to basic's one — and a model choosing it per
+call could double what a hearing costs. It is sent even at `"basic"`, Tavily's
+own default, so the request names the search being paid for. Any other value is
+refused when the factory is called, before a client is built; Tavily's `"fast"`
+and `"ultra-fast"` are not offered. See
+[`0049`](../decisions/0049-web-search-takes-a-search-depth.md).
 
 It is **written against Tavily's own SDK** as a plain async function returning
 `Source` — Step 3 above, with nothing added but the `ToolReturn` any tool may
