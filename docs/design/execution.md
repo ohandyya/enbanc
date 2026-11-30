@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Execution
@@ -218,6 +218,37 @@ built over a ledgering toolset therefore passes `deps_type=type(None)`. It is th
 same register as [the note on generic aliases](./api.md#a-note-on-generic-aliases):
 a detail forced by the tools, written down because the alternative is
 rediscovering it as a pyright error and reaching for the wrong fix.
+
+### A tool's metadata reaches the wrapper
+
+A price declared on a tool arrives inside `WrapperToolset.call_tool` as
+`tool.tool_def.metadata`, whichever way it was declared: `Tool(fn,
+metadata={...})` for one function, or `toolset.with_metadata(...)` — a
+`SetMetadataToolset` — for every tool in a toolset, through the `CombinedToolset`
+`enbanc` builds. A tool with neither carries `None`.
+
+That is where [`cost.md`](./cost.md#declaring-a-price-on-the-tool)'s declared
+price is read, and it is why declaring one needs no `enbanc` import: the price
+rides on PydanticAI's own object, beside the timeout
+[`0020`](../decisions/0020-tool-timeouts-ride-on-the-tool.md) already put there.
+`with_metadata` is the only way an MCP server — never a `Tool` — can carry one.
+`tests/contract/test_a_tools_metadata_reaches_the_wrapper.py` pins it.
+
+### A returned `ToolReturn` reaches the wrapper unprocessed
+
+A tool that returns PydanticAI's `ToolReturn` hands the wrapper the object
+itself, `return_value`, `metadata`, `content` and `tools` intact. PydanticAI
+unpacks it only after `call_tool` returns, and what `call_tool` returns is a
+string, so it unpacks nothing.
+
+That is where [`cost.md`](./cost.md#reporting-a-cost-from-the-call)'s reported
+cost is read, and it puts the whole decision about the rest of the object in
+`enbanc`'s hands: `return_value` is ledgered as a bare return is, and `content`
+or `tools` — which PydanticAI would otherwise show the model beside the result —
+raise. The same file pins the edge `cost.md` leans on for *a call that never
+reached the tool is not charged*: a call whose arguments fail validation becomes a
+`RetryPromptPart` without `call_tool` running at all.
+`tests/contract/test_a_tool_return_reaches_the_wrapper_unprocessed.py`.
 
 ### Usage accumulates into an object the caller owns
 
@@ -855,12 +886,19 @@ run to run, where one counter shared across concurrent advocates would not be.
 ```python
 async def call_tool(self, name, tool_args, ctx, tool) -> Any:
     call = render_call(name, tool_args)         # 'find_filings(applicant="A. Okonkwo")'
+    charge = cost_in(tool.tool_def.metadata) or Decimal(0)   # declared; checked first
     try:
         result = await super().call_tool(name, tool_args, ctx, tool)
+        if isinstance(result, ToolReturn):      # content/tools raise TypeError
+            result, reported = _unwrapped(result, call)
+            if reported is not None:
+                charge = reported               # the call's own report wins
     except ModelRetry as e:
         self.failures.append(ToolFailure(round=self.round, advocate=self.advocate,
                                          tool=name, reference=call, detail=str(e)))
         raise                                   # PydanticAI makes it a RetryPromptPart
+    finally:
+        self.tool_costs[self.advocate] = self.tool_costs.get(self.advocate, 0) + charge
     sources = as_sources(result, fallback_reference=call)
     base = sum(1 for r in self.ledger if r.advocate == self.advocate)
     rows = [Retrieval(id=f"s{base + n}", round=self.round, advocate=self.advocate,
@@ -886,6 +924,17 @@ PydanticAI would have told it. A tool that *raises* anything else is not caught
 here: it propagates, ends the round, and surfaces as `ProceedingFailed`
 ([`evidence.md`](./evidence.md#what-tools-may-do)). The difference between a
 degraded advocate and an unheard one is one `except` clause, and it is this one.
+
+**Every call is charged exactly once, in the `finally`.** The declared price is
+read before the call, so a malformed one fails the proceeding without the tool
+running; a `ToolReturn`'s reported cost replaces it. The `finally` holds no
+`await`, so it runs on every way out — a return, a `ModelRetry`, any other
+exception, a cancellation — and each way that did not return is charged what was
+declared ([`0047`](../decisions/0047-a-failed-tool-call-is-charged-its-declared-price.md)).
+`tool_costs` is the proceeding's dict, shared by reference for the reason the
+ledger is: [the wrapper is rebuilt for every run](#a-wrapper-toolset-is-rebuilt-for-every-run),
+and a `Decimal` field would be a value each copy added to alone. See
+[`cost.md`](./cost.md#which-one-counts).
 
 **`round` is set on the instance by the orchestrator before each dispatch.** The
 toolset outlives every round, because the id sequence has to; `Retrieval.round`
@@ -1098,6 +1147,14 @@ participant that was dispatched therefore has a key, on a `ProceedingFailed` as
 well as on a `Hearing`, and absence means *never dispatched*. See
 [`0028`](../decisions/0028-usage-accumulates-per-participant.md).
 
+**Tool cost is a second accumulator, minted in the same step.** One
+`Decimal("0")` per advocate, set beside its `RunUsage` before its task starts, so
+the two breakdowns always have the same advocate keys. The dict is the
+orchestrator's `tool_cost_by_advocate`, handed to every ledgering toolset by
+reference and charged from inside its `call_tool`; `Hearing` and
+`ProceedingFailed` report it as it stands. The judge has no key, because it has
+no tools ([`0045`](../decisions/0045-tool-cost-is-reported-beside-usage.md)).
+
 ### The round loop
 
 ```python
@@ -1109,7 +1166,7 @@ while True:
         outcome = deliberation;                              break
     if round_no >= max_rounds:
         outcome = Undecided(reason="rounds");                break
-    if budget_exceeded(usage_by_participant):
+    if budget_exceeded(usage_by_participant, tool_cost_by_advocate):
         outcome = Undecided(reason="budget");                break
     round_no += 1
     addressed = advocates_addressed_by(deliberation)
@@ -1137,12 +1194,15 @@ one round and then `Undecided(reason='budget')`, which is the coarse-governor co
 
 ### The budget check
 
-Against the sum of the per-participant accumulators, with `0024`'s three checkers
-unchanged:
+Against the sum of the per-participant accumulators, with the tool cost added to
+its `cost`, and `0024`'s three checkers unchanged:
 
 ```python
+models = sum(usage_by_participant.values(), RunUsage())
+tools = sum(tool_cost_by_advocate.values(), Decimal(0))
+total = replace(models, cost=(models.cost or 0) + tools) if tools else models
 if first_boundary:
-    budget.check_cost(total, warn_if_cost_unavailable=True)   # CostNotFoundWarning
+    budget.check_cost(models, warn_if_cost_unavailable=True)  # CostNotFoundWarning
 budget.check_before_request(total)     # request_limit, cost, input and total tokens
 budget.check_tokens(total)             # and output_tokens_limit
 budget.check_before_tool_call(total)   # tool_calls_limit
@@ -1158,8 +1218,16 @@ the caller declared, so reaching it is an ordinary end
 `cost_limit` is set and the model could not be priced — a standing condition that
 does not change between rounds, so repeating it every round would be noise about
 the same fact. Once is what a caller needs, and needs badly: an unpriceable model
-makes `cost_limit` enforce nothing at all, and the token and request limits are
-the only governors left.
+makes `cost_limit` enforce nothing of the model spend, and the token and request
+limits are the only governors of it left.
+
+**The cost compared is models plus tools**
+([`0046`](../decisions/0046-a-budget-counts-tool-spend.md)). An unpriced model
+counts as zero there, so the limit enforces the floor it can see — with priced
+tools, the tool spend — rather than nothing. **The warning reads the model total
+before the tool cost is added**, so priced tools never hide an unpriced model.
+With no tool spend the total is the model total, `None` included, and the check is
+the one `0.1.x` ran. See [`cost.md`](./cost.md#a-budget-counts-both).
 
 **`budget.request_limit` must have been chosen**, which `Tribunal(...)` enforces
 at construction — see [below](#configurationerror-has-four-cases) and

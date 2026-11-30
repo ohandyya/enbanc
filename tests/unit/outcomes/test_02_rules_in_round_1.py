@@ -13,6 +13,7 @@ and a change to behaviour is exactly what breaks this module. See
 """
 
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 from enbanc import Argument, Case, Concession, Continuance, Ruling, Tribunal
@@ -69,6 +70,7 @@ async def test_the_hearing_it_hands_back(
     assert len(hearing.transcript) == 4
     assert set(hearing.usage_by_participant) == {approve, deny, refer, "judge"}
     assert hearing.usage.requests > 0
+    assert hearing.tool_cost_by_advocate == dict.fromkeys([approve, deny, refer], Decimal("0"))
 
 
 async def test_a_continuance_never_appears(

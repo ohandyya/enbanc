@@ -25,6 +25,7 @@ The doc is mirrored here, never executed. See
 """
 
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import anyio
@@ -158,6 +159,11 @@ async def test_the_hearing_it_hands_back(
     assert len(hearing.transcript.ledger) == 5
     assert len(hearing.transcript.failures) == 2
     assert set(hearing.usage_by_participant) == {approve, deny, refer, "judge"}
+    # No tool here states a price, so every advocate is at zero rather than unknown — and the
+    # usage rows carry no `cost`, so the total is `None` rather than a number it cannot vouch for.
+    assert hearing.tool_cost_by_advocate == dict.fromkeys([approve, deny, refer], Decimal("0"))
+    assert hearing.tool_cost == Decimal("0")
+    assert hearing.cost is None
 
 
 async def test_the_ledger_shows_what_the_filings_do_not(

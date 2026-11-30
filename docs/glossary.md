@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Glossary
@@ -36,10 +36,11 @@ table is the whole tax.
 | **Continuance** | The judge's "not yet" — carries the interrogatories for the next round. |
 | **Entry** | One filing plus the tribunal's record of it: which round it belongs to and when it was filed. |
 | **Transcript** | Append-only record of every filing, in order, plus the ledger of everything the advocates' tools returned and the calls that returned nothing, together with the standing record it was decided under — the question, the statute, the case, the bench, the round limit, the guidance each participant was given, and the procedure that ran. This is your audit artifact. |
-| **Hearing** | What `hear()` returns: the outcome, the transcript, the round count, and what the proceeding spent — broken down per participant, with the aggregate as that breakdown's sum. It exists only when the tribunal ran to the end of its own process. |
+| **Hearing** | What `hear()` returns: the outcome, the transcript, the round count, and what the proceeding spent — model usage broken down per participant and tool cost per advocate, each with the aggregate as its breakdown's sum, and `cost` as the total of both. It exists only when the tribunal ran to the end of its own process. |
 | **Outcome** | How a proceeding ended: a `Ruling`, or `Undecided`. A discriminated union, so a caller cannot read a verdict without first acknowledging there might not be one. |
 | **Undecided** | The proceeding ran out of the envelope it was given — `max_rounds` deliberations, or the budget — and reached no verdict. Recorded and serializable, not a failure, and it names which of the two ran out. |
-| **Budget** | An optional ceiling on what a whole proceeding may spend, given as PydanticAI's `UsageLimits`. Checked between rounds against the running total, never inside a round. |
+| **Budget** | An optional ceiling on what a whole proceeding may spend, given as PydanticAI's `UsageLimits`. Checked between rounds against the running total — model spend plus tool cost — never inside a round. |
+| **Tool cost** | What an advocate's tool calls cost, in USD. Declared on the tool or reported by the call through PydanticAI's `metadata` under the key `"cost"`; a tool that states neither costs nothing. Reported as `tool_cost_by_advocate` and `tool_cost`, beside usage. See `docs/design/cost.md`. |
 | **Procedure** | The prompting surface a proceeding ran under, named by version on `Transcript.procedure` — both procedural prompts, the turn templates, and the render format. `enbanc` bumps it when that text changes and not when the package does. |
 | **Proceeding** | A hearing while it is still going: the live handle `hear_stream()` hands back. Iterate it to receive each entry as it is filed; when it ends it carries the same `Hearing` `hear()` would have returned. |
 

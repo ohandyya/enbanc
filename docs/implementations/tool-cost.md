@@ -78,12 +78,48 @@ Nothing open. It changes work that has merged:
 
 ## Files
 
-*Filled in when this PR starts.*
+- `src/enbanc/_cost.py` — **new**, named for `cost.md`: `as_cost` (what a cost must
+  be), `cost_in` (a cost read out of `metadata`, or `None`), `tool_cost_of` and
+  `total_cost` (the total, `None` when a participant that made a request is
+  unpriced). Imports nothing from `enbanc`, so both `_hearing` and `_errors` can.
+- `src/enbanc/_ledgering.py` — `Ledgering.tool_costs`, the proceeding's dict;
+  `call_tool` reads the declared price first, unwraps a `ToolReturn` with
+  `_unwrapped`, and charges in a `finally`.
+- `src/enbanc/_proceeding.py` — `_Orchestrator.tool_cost_by_advocate`, minted
+  with usage in `_dispatched`, handed to every `Ledgering`, `Hearing` and
+  `ProceedingFailed`; `_budget_spent` adds tool cost after the warning.
+- `src/enbanc/_hearing.py` — `tool_cost_by_advocate` (defaulting to `{}`), and
+  computed `tool_cost` and `cost`.
+- `src/enbanc/_errors.py` — `ProceedingFailed(tool_cost_by_advocate=...)`,
+  optional so an existing constructor call still works; `tool_cost` and `cost`.
+- Docs: `cost.md` → `current`; `api.md`, `evidence.md`, `execution.md`,
+  `outcomes.md`, `packaging.md`, `glossary.md` and `README.md` as listed in
+  *Implements*.
 
 ## Tests
 
-*Filled in when this PR starts.*
+- `tests/unit/test_tool_cost.py` — **new**. Through a real `Agent` over
+  `Ledgering(CombinedToolset(...))`: every row of *Which one counts*, each failure
+  mode (timeout, `ModelRetry`, raising, cancelled, invalid arguments),
+  `ToolReturn` unwrapping and its `TypeError`, every *What a cost must be* case,
+  and accumulation across runs and advocates. Through a proceeding: the per-
+  advocate breakdown, `cost` priced and unpriced, and a `ProceedingFailed`.
+- `tests/unit/test_hearing.py` — the total's `None` rule and its zero-request
+  exception, the round trip, and a `0.1.x` hearing still loading.
+- `tests/unit/test_errors.py` — the new fields, and the kwarg's default.
+- `tests/unit/test_budget.py` — a budget counting tool spend, and the warning
+  firing once with priced tools and an unpriced model.
+- `tests/unit/outcomes/test_01`–`04` — the tool-cost fields `outcomes.md` now
+  shows.
+- `tests/contract/test_a_tools_metadata_reaches_the_wrapper.py` and
+  `tests/contract/test_a_tool_return_reaches_the_wrapper_unprocessed.py` — **new**,
+  the two findings.
+- `test_ledgering.py` and `test_citation_validation.py` pass the new
+  `tool_costs` field.
 
 ## Open questions
 
-*Filled in when this PR starts.*
+None. `cost.md`'s open question — whether a declared price is checked at
+construction — stays open: this PR checks it at the call, which is the rule a
+reported cost needs anyway, and building it did not show the fifth
+`ConfigurationError` case to be cheaper.

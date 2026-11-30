@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Every way a proceeding ends
@@ -293,6 +293,11 @@ Hearing(
             input_tokens=20312, output_tokens=1240, cache_read_tokens=14800,
         ),
     },
+    tool_cost_by_advocate={                      # no tool here states a price
+        <LoanDecision.APPROVE: 'approve'>: Decimal('0'),
+        <LoanDecision.DENY: 'deny'>: Decimal('0'),
+        <LoanDecision.REFER: 'refer to a senior ...'>: Decimal('0'),
+    },
     usage=RunUsage(
         requests=11,
         tool_calls=5,
@@ -301,6 +306,8 @@ Hearing(
         cache_read_tokens=44100,
         details={},
     ),
+    tool_cost=Decimal('0'),
+    cost=None,                                   # the usage rows above carry no price
     rounds=2,
 )
 ```
@@ -315,6 +322,7 @@ hearing.outcome is hearing.transcript[-1].filing     # True — a pointer, not a
 hearing.usage_by_participant["judge"].input_tokens   # 20312 — the largest line
 len(hearing.transcript.ledger)                       # 5 retrieved, 4 filed
 len(hearing.transcript.failures)                     # 2 — both APPROVE, round 2
+hearing.tool_cost                                    # Decimal('0') — nothing was priced
 ```
 
 **The ledger shows what the filings do not.** `APPROVE` retrieved five sources
@@ -385,6 +393,13 @@ cheaper one?"
 Add the four and you get `requests=11`, `input_tokens=61402`: the total is
 derived, so it cannot drift from its parts.
 
+**Tool cost is `Decimal('0')` for every advocate, and `cost` is `None`.**
+Neither `psql` nor this `web_search` states a price, so every call is free
+rather than unknown; and the usage rows carry no `cost`, so the total refuses to
+be a number it cannot vouch for. A tribunal that prices its tools and runs a
+model genai-prices knows reads a `Decimal` in both places — see
+[`cost.md`](./cost.md#reading-the-cost).
+
 ## 2. The judge rules in round 1
 
 The cheapest proceeding there is — the record is clear enough that no
@@ -406,6 +421,7 @@ Hearing(
     ),
     transcript=Transcript(..., entries=[...]),           # 4 entries
     usage_by_participant={...},                          # 3 advocates + 'judge'
+    tool_cost_by_advocate={...},                         # 3 advocates, each Decimal('0')
     usage=RunUsage(requests=6, tool_calls=3, input_tokens=21050, ...),
     rounds=1,
 )
@@ -474,6 +490,7 @@ Hearing(
         ],
     ),
     usage_by_participant={...},                          # 3 advocates + 'judge'
+    tool_cost_by_advocate={...},                         # 3 advocates, each Decimal('0')
     usage=RunUsage(requests=11, tool_calls=4, input_tokens=58800, ...),
     rounds=2,
 )
@@ -529,7 +546,10 @@ Hearing(
     outcome=Undecided(kind='undecided', reason='budget'),
     transcript=Transcript(...),          # identical in shape to the case above
     usage_by_participant={...},
+    tool_cost_by_advocate={...},         # 3 advocates, each Decimal('0')
     usage=RunUsage(requests=11, tool_calls=4, cost=Decimal('0.41'), ...),
+    tool_cost=Decimal('0'),
+    cost=Decimal('0.41'),                # every participant priced, no tool priced
     rounds=2,
 )
 ```
@@ -537,6 +557,7 @@ Hearing(
 ```python
 hearing.rounds                 # 2 — and max_rounds was 5
 hearing.usage.cost             # Decimal('0.41') — the ceiling was 0.40
+hearing.cost                   # Decimal('0.41') — models plus tools, and no tool priced
 ```
 
 **The transcript is indistinguishable from the round-limit case; the outcome is
@@ -554,6 +575,11 @@ means the end of what it was allowed to spend.
 **It overshot, and the record says by how much.** `usage.cost` is past
 `cost_limit`, because nothing halts an advocate mid-run. The guarantee is that a
 proceeding stops within one round of its budget, not that it never crosses it.
+
+**Had the tools been priced, they would have counted too.** `cost_limit` governs
+the model cost plus the tool cost, so a tribunal whose searches cost a cent each
+would have stopped on the same boundary with fewer tokens spent
+([`cost.md`](./cost.md#a-budget-counts-both)).
 
 ## 4. A participant cannot be heard
 
@@ -630,6 +656,11 @@ ProceedingFailed(
         ),
         # no 'judge' key — the deliberation was never dispatched
     },
+    tool_cost_by_advocate={                         # minted beside usage, so the same
+        <LoanDecision.APPROVE: 'approve'>: Decimal('0'),        # three keys, less
+        <LoanDecision.DENY: 'deny'>: Decimal('0'),              # 'judge', which has
+        <LoanDecision.REFER: 'refer to a senior ...'>: Decimal('0'),   # no tools
+    },
     usage=RunUsage(requests=4, tool_calls=2, input_tokens=14010, output_tokens=600),
 )
 ```
@@ -660,7 +691,9 @@ there is no `Continuance`.
 The total is still a floor rather than a bill. Cancellation is client-side and
 does not un-bill tokens a provider has already generated, so `REFER` may have cost
 more than its row says. On a `Hearing` there is no missing key at all, because
-every participant ran to completion.
+every participant ran to completion. A tool call cut off by the cancellation is
+charged the price its tool declared, if any, because the far side may already
+have billed it ([`cost.md`](./cost.md#which-one-counts)).
 
 **`REFER` is absent from the record**, because it had not filed yet. The first
 failure cancels the round: `REFER`'s run is stopped where it stood, and nothing
@@ -680,6 +713,7 @@ ProceedingFailed(
     round=1,
     transcript=Transcript(..., entries=[...]),      # 3 entries, no Continuance
     usage_by_participant={...},                     # 3 advocates, plus 'judge'
+    tool_cost_by_advocate={...},                    # 3 advocates
     usage=RunUsage(requests=7, tool_calls=3, input_tokens=24100, ...),
 )
 ```
@@ -703,6 +737,8 @@ ProceedingFailed(
                                                     # plus APPROVE's response
     usage_by_participant={...},                     # all four; DENY's covers round 1
                                                     # plus its partial round 2
+    tool_cost_by_advocate={...},                    # 3 advocates; DENY's raising
+                                                    # call is charged what psql declared
     usage=RunUsage(requests=9, tool_calls=4, ...),
 )
 # e.__cause__ is psycopg.OperationalError('connection refused')
@@ -744,6 +780,7 @@ ProceedingFailed(
     transcript=Transcript(..., entries=[...]),      # 3 entries, no Continuance
     usage_by_participant={...},                     # all four; the judge's row
                                                     # covers three attempts, not one
+    tool_cost_by_advocate={...},                    # 3 advocates
     usage=RunUsage(requests=9, tool_calls=3, ...),
 )
 # e.__cause__ is UnexpectedModelBehavior('Exceeded maximum output retries (2)')
@@ -927,6 +964,7 @@ restored = Hearing[LoanDecision].model_validate_json(blob)
 restored.outcome.verdict          # <LoanDecision.DENY: 'deny'> — a real enum member
 restored.transcript[3].filing     # Continuance(...), not a dict
 restored.usage_by_participant     # keys are enum members again, plus 'judge'
+restored.tool_cost_by_advocate    # enum members to Decimal, exactly as written
 ```
 
 The `kind` tags are what make this work: Pydantic discriminates on them rather

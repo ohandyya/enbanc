@@ -112,6 +112,7 @@ def ledgering(
         advocate=verdict,
         ledger=ledger,
         failures=failures,
+        tool_costs={},
     )
 
 

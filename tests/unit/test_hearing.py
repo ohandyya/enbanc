@@ -1,11 +1,15 @@
 """What `hear()` returns: the outcome, the record, and what the proceeding spent.
 
 Pins `docs/design/api.md` ("The result", "Usage", "Per participant"),
-`docs/design/outcomes.md` § 7, and
-`docs/decisions/0014-usage-is-broken-down-per-participant.md`.
+`docs/design/cost.md` ("Where tool cost is reported", "The total"),
+`docs/design/outcomes.md` § 7,
+`docs/decisions/0014-usage-is-broken-down-per-participant.md`, and
+`docs/decisions/0045-tool-cost-is-reported-beside-usage.md`.
 """
 
+import json
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -194,3 +198,72 @@ def test_an_undecided_is_not_an_entry_in_the_record() -> None:
         rounds=5,
     )
     assert len(spent.transcript) == 0
+
+
+def _priced(**tool_costs: Decimal) -> Hearing[LoanDecision]:
+    """A hearing whose every model was priced, and whose advocates spent `tool_costs`."""
+    ruling = _ruling()
+    return Hearing[LoanDecision](
+        outcome=ruling,
+        transcript=_transcript(ruling),
+        usage_by_participant={
+            LoanDecision.APPROVE: RunUsage(requests=3, cost=Decimal("0.05")),
+            LoanDecision.DENY: RunUsage(requests=4, cost=Decimal("0.07")),
+            "judge": RunUsage(requests=2, cost=Decimal("0.09")),
+        },
+        tool_cost_by_advocate={LoanDecision(k): v for k, v in tool_costs.items()},
+        rounds=2,
+    )
+
+
+def test_tool_cost_is_the_sum_of_its_breakdown() -> None:
+    hearing = _priced(approve=Decimal("0.024"), deny=Decimal("0.04"))
+    assert hearing.tool_cost == Decimal("0.064")
+
+
+def test_the_total_is_every_model_plus_every_tool() -> None:
+    hearing = _priced(approve=Decimal("0.024"), deny=Decimal("0.04"))
+    assert hearing.usage.cost == Decimal("0.21")
+    assert hearing.cost == Decimal("0.274")
+
+
+def test_the_total_is_none_when_a_participant_that_made_a_request_is_unpriced() -> None:
+    """`usage.cost` still reports the priced two and looks complete; `cost` will not."""
+    hearing = _priced(approve=Decimal("0.024"))
+    hearing.usage_by_participant["judge"] = RunUsage(requests=2)
+    assert hearing.usage.cost == Decimal("0.12")
+    assert hearing.cost is None
+
+
+def test_a_participant_that_made_no_request_counts_as_zero_not_unpriced() -> None:
+    """An advocate cancelled before its first request holds zeroes and `cost=None`."""
+    hearing = _priced()
+    hearing.usage_by_participant[LoanDecision.DENY] = RunUsage()
+    assert hearing.cost == Decimal("0.14")
+
+
+def test_a_hearing_with_no_tool_spend_totals_its_models() -> None:
+    assert _priced().tool_cost == Decimal("0")
+    assert _priced().cost == Decimal("0.21")
+
+
+def test_tool_cost_round_trips_as_decimals_keyed_by_enum_members() -> None:
+    hearing = _priced(approve=Decimal("0.024"), deny=Decimal("0.04"))
+    restored = Hearing[LoanDecision].model_validate_json(hearing.model_dump_json())
+    assert restored.tool_cost_by_advocate == {
+        LoanDecision.APPROVE: Decimal("0.024"),
+        LoanDecision.DENY: Decimal("0.04"),
+    }
+    assert restored.cost == hearing.cost
+
+
+def test_a_hearing_serialized_before_tool_cost_existed_still_loads() -> None:
+    """`0.1.x` wrote no `tool_cost_by_advocate`. It loads, and reads as *not recorded*."""
+    written = json.loads(_hearing().model_dump_json())
+    for key in ("tool_cost_by_advocate", "tool_cost", "cost"):
+        del written[key]
+
+    restored = Hearing[LoanDecision].model_validate_json(json.dumps(written))
+
+    assert restored.tool_cost_by_advocate == {}
+    assert restored.tool_cost == Decimal("0")

@@ -1,5 +1,5 @@
 ---
-status: draft
+status: current
 updated: 2026-11-30
 ---
 
@@ -11,13 +11,6 @@ document owns both — how each is priced, where the figures are reported, and h
 a budget governs them together. The types are specified in [`api.md`](./api.md);
 the tools themselves are in [`evidence.md`](./evidence.md); terms are defined in
 [`../glossary.md`](../glossary.md).
-
-> **Draft.** The model half describes the system as it is: until
-> [`../implementations/tool-cost.md`](../implementations/tool-cost.md) merges,
-> [`api.md` § Usage](./api.md#usage) is its current home and this document
-> repeats it. The tool half is planned and not built. That PR moves the usage
-> prose here, leaves `api.md` the signatures, and makes this document
-> `current`.
 
 ## Why this document exists
 

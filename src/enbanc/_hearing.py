@@ -3,18 +3,21 @@
 A `Hearing` exists only when the tribunal ran to the end of its own process. When it could
 not, `hear()` raises and there is no `Hearing` at all — see `_errors.py`.
 
-See `docs/design/api.md` ("The result", "Usage"),
+See `docs/design/api.md` ("The result"), `docs/design/cost.md`,
 `docs/decisions/0005-hear-returns-a-hearing.md`,
 `docs/decisions/0011-exhaustion-is-an-outcome-failure-is-an-error.md`, and
-`docs/decisions/0014-usage-is-broken-down-per-participant.md`.
+`docs/decisions/0014-usage-is-broken-down-per-participant.md`, and
+`docs/decisions/0045-tool-cost-is-reported-beside-usage.md`.
 """
 
+from decimal import Decimal
 from typing import Annotated, Generic, Literal
 
 from pydantic import BaseModel, Field, computed_field
 from pydantic_ai.usage import RunUsage
 from typing_extensions import TypeAliasType
 
+from ._cost import tool_cost_of, total_cost
 from ._filings import Ruling
 from ._transcript import Transcript
 from ._verdicts import Participant, VerdictT
@@ -79,11 +82,17 @@ class Hearing(BaseModel, Generic[VerdictT]):
     because a proceeding that produced a `Hearing` deliberated at least once. No key is a
     zero placeholder. That guarantee is a `Hearing`'s alone — on a `ProceedingFailed`, keys
     can be missing, and absence there means "never dispatched".
+
+    **Tool cost is reported beside usage, by the same rules**, keyed by advocate because the
+    judge has no tools. `tool_cost_by_advocate` defaults to an empty mapping so a hearing
+    serialized before it existed still loads — and an empty one then means *not recorded*,
+    not *free*. `cost` is the total of both. See `docs/design/cost.md`.
     """
 
     outcome: Outcome[VerdictT]
     transcript: Transcript[VerdictT]
     usage_by_participant: dict[Participant[VerdictT], RunUsage]
+    tool_cost_by_advocate: dict[VerdictT, Decimal] = Field(default_factory=dict)
     rounds: int
 
     @computed_field
@@ -106,3 +115,25 @@ class Hearing(BaseModel, Generic[VerdictT]):
         for spend in self.usage_by_participant.values():
             total += spend
         return total
+
+    @computed_field
+    @property
+    def tool_cost(self) -> Decimal:
+        """What every advocate's tool calls cost, in USD — the sum of `tool_cost_by_advocate`.
+
+        **A `Decimal`, never `None`**: a tool that states no price counts as zero, which is
+        where tool cost and model cost deliberately part ways (`docs/design/cost.md`).
+        """
+        return tool_cost_of(self.tool_cost_by_advocate)
+
+    @computed_field
+    @property
+    def cost(self) -> Decimal | None:
+        """Everything the proceeding spent, in USD: every model plus every tool.
+
+        **`None` when any participant that made a request could not be priced** — stricter
+        than `usage.cost`, which sums whichever participants could be. A total that silently
+        leaves one out is the misreading `None` exists to prevent. The floor, when a caller
+        wants one anyway, is `(usage.cost or Decimal(0)) + tool_cost`.
+        """
+        return total_cost(self.usage_by_participant, self.tool_cost)

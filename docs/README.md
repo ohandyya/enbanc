@@ -40,7 +40,7 @@ If any of them disagree with `design/`, `design/` wins. See
 | [`design/execution.md`](./design/execution.md) | How a proceeding maps onto PydanticAI: verified findings about what the framework already does, the whole proceeding written out as literal messages, then the three pieces — message history against the transcript, the ledgering toolset, and round orchestration with the filing clerk, the failure pattern, and usage capture |
 | [`design/testing.md`](./design/testing.md) | How a library whose behaviour is LLM-driven is asserted on deterministically: the four tiers and how one is selected, the enforced offline guarantee, how the model is faked, how the transcript invariant is checked, `outcomes.md` mirrored section by section, and what must not be asserted |
 | [`design/packaging.md`](./design/packaging.md) | How the library is laid out as a package: the two importable namespaces and the private modules behind them, `__all__` as the contract with `api.md` as its list, the one forced import cycle, what `import enbanc` may do, the Python floor, and why there is one distribution rather than two |
-| [`design/cost.md`](./design/cost.md) | What a proceeding spent: model cost as PydanticAI prices it, tool cost as a tool declares or reports it, where both are reported, and how one budget governs them. `draft` |
+| [`design/cost.md`](./design/cost.md) | What a proceeding spent: model cost as PydanticAI prices it, tool cost as a tool declares or reports it, where both are reported, and how one budget governs them. |
 
 ### Implementations — how the design gets built, PR by PR
 

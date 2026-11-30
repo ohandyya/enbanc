@@ -18,6 +18,7 @@ The doc is mirrored here, never executed. See
 """
 
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import anyio
@@ -84,6 +85,8 @@ async def test_an_advocates_provider_is_down(
     # Everyone dispatched has a key — `REFER` cancelled where it stood, `DENY` died mid-run —
     # and the judge, never dispatched, has none.
     assert set(failed.usage_by_participant) == {approve, deny, refer}
+    # Minted beside usage, so the same keys — and none for the judge, which has no tools.
+    assert failed.tool_cost_by_advocate == dict.fromkeys([approve, deny, refer], Decimal("0"))
     assert failed.usage.requests >= failed.usage_by_participant[approve].requests >= 2
 
 
@@ -115,6 +118,7 @@ async def test_the_judges_provider_is_down(
     assert not any(isinstance(entry.filing, Continuance) for entry in failed.transcript)
     # All four: the advocates filed, and the judge's row holds what its failed run spent.
     assert set(failed.usage_by_participant) == {approve, deny, refer, "judge"}
+    assert set(failed.tool_cost_by_advocate) == {approve, deny, refer}
 
 
 async def test_an_advocates_tool_raises(
@@ -162,6 +166,7 @@ async def test_an_advocates_tool_raises(
         for entry in failed.transcript
     )
     assert set(failed.usage_by_participant) == {approve, deny, refer, "judge"}
+    assert set(failed.tool_cost_by_advocate) == {approve, deny, refer}
 
 
 async def test_the_judges_output_will_not_validate(
@@ -191,3 +196,4 @@ async def test_the_judges_output_will_not_validate(
     # Three attempts, one run, one row.
     assert len(scripted.captured["judge"]) == 3
     assert failed.usage_by_participant["judge"].requests >= 3
+    assert set(failed.tool_cost_by_advocate) == {approve, deny, refer}

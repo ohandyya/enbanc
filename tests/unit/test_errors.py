@@ -6,6 +6,8 @@ Pins `docs/design/api.md` ("When something goes wrong"),
 `docs/decisions/0012-a-failure-cancels-the-round.md`.
 """
 
+from decimal import Decimal
+
 import pytest
 from pydantic_ai.usage import RunUsage
 
@@ -146,3 +148,29 @@ def test_an_unfinished_proceeding_is_its_own_thing() -> None:
     """Reserved for a proceeding still running or one the caller walked away from — a
     proceeding that died re-raises its own `ProceedingFailed` instead."""
     assert not issubclass(ProceedingUnfinished, ProceedingFailed)
+
+
+def test_a_failure_carries_tool_cost_beside_usage() -> None:
+    failure = ProceedingFailed[LoanDecision](
+        participant=LoanDecision.DENY,
+        round=1,
+        transcript=_transcript(),
+        usage_by_participant={
+            LoanDecision.APPROVE: RunUsage(requests=2, cost=Decimal("0.03")),
+            LoanDecision.DENY: RunUsage(requests=1, cost=Decimal("0.01")),
+        },
+        tool_cost_by_advocate={
+            LoanDecision.APPROVE: Decimal("0.02"),
+            LoanDecision.DENY: Decimal("0"),
+        },
+    )
+    assert failure.tool_cost == Decimal("0.02")
+    assert failure.cost == Decimal("0.06")
+
+
+def test_a_failure_built_without_tool_cost_reports_none_recorded() -> None:
+    """The keyword is optional, so a `ProceedingFailed` built as `0.1.x` built one still is."""
+    failure = _failure()
+    assert failure.tool_cost_by_advocate == {}
+    assert failure.tool_cost == Decimal("0")
+    assert failure.cost is None  # both participants made requests, and neither was priced

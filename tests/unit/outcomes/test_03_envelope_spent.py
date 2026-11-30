@@ -74,6 +74,7 @@ def _assert_the_shape_both_halves_share(hearing: Hearing[Any]) -> None:
     assert responses == {"r1-q1", "r1-q2"}
     # Every one of them ran, so every one of them is in the breakdown.
     assert set(hearing.usage_by_participant) == {approve, deny, refer, "judge"}
+    assert hearing.tool_cost_by_advocate == dict.fromkeys([approve, deny, refer], Decimal("0"))
 
 
 async def test_the_round_limit(
@@ -110,6 +111,7 @@ async def test_the_budget(outcomes_kwargs: Kwargs, bench: Callable[..., Any], ca
 
     hearing.rounds                 # 2 — and max_rounds was 5
     hearing.usage.cost             # Decimal('0.41') — the ceiling was 0.40
+    hearing.cost                   # Decimal('0.41') — models plus tools, and no tool priced
 
     Priced so the arithmetic is § 3's: five cents an advocate request, eight a deliberation.
     Round 1 is three advocates and the judge — $0.23, under the ceiling, so round 2 runs. Round
@@ -132,6 +134,8 @@ async def test_the_budget(outcomes_kwargs: Kwargs, bench: Callable[..., Any], ca
     assert hearing.rounds == 2
     assert hearing.transcript.max_rounds == 5
     assert hearing.usage.cost == Decimal("0.41")
+    assert hearing.tool_cost == Decimal("0")
+    assert hearing.cost == Decimal("0.41")
     _assert_the_shape_both_halves_share(hearing)
 
 
