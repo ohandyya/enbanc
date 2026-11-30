@@ -182,7 +182,8 @@ A tool that costs money can say so, in PydanticAI's own vocabulary. It can
 report what each call cost by returning a `ToolReturn` with `metadata={"cost":
 ...}`, as `credit_file` does above. Or a fixed price per call can be declared
 where the tool is wired up, with `Tool(fn, metadata={"cost": ...})`. A tool that
-says neither costs nothing. Tool spend counts toward `hearing.cost` and against
+says neither costs nothing. The bundled `web_search` reports what Tavily charged,
+at a `credit_price` you can set to your plan's. Tool spend counts toward `hearing.cost` and against
 a budget's `cost_limit`, and [`cost.md`](./docs/design/cost.md) has the rules.
 
 A tribunal that runs out of the envelope it was given — `max_rounds`

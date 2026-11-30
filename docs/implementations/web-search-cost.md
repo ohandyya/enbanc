@@ -1,5 +1,6 @@
 ---
-status: draft
+status: current
+pr: 41
 updated: 2026-11-30
 ---
 
@@ -47,12 +48,37 @@ extends [`web-search-tool.md`](./web-search-tool.md) (#21).
 
 ## Files
 
-*Filled in when this PR starts.*
+- `src/enbanc/tools/_web_search.py` — `credit_price`, checked with `_cost.as_cost`
+  before the client is built; `include_usage=True`; the `ToolReturn`. The inner
+  function's name and docstring are byte-identical, so this is not a procedure
+  version.
+- `docs/design/evidence.md` — the return type, `usage` as the one thing asked
+  for, and the signature.
+- `docs/design/cost.md` — a bad `credit_price` is refused at the factory.
+- `docs/design/testing.md` — what the fake and the live search now assert.
+- `docs/design/outcomes.md` — "this `web_search` states no price" now says it is
+  the faked one; the real one reports.
+- `README.md` — one clause: the bundled tool reports what Tavily charged.
+- `docs/guides/{web_retrieval,loan_assessment,content_moderation}.py` — a
+  `TAVILY_CREDIT_PRICE`, passed as `credit_price` and declared on a
+  `Tool(..., timeout=15.0)` so a failed search is charged too.
 
 ## Tests
 
-*Filled in when this PR starts.*
+- `tests/unit/test_web_search.py` — the canned response gains
+  `usage: {"credits": 1}`; the request now carries `include_usage`; the cost is
+  credits × price; no `usage`, a null one and one without `credits` are each one
+  credit; `credit_price=0` reports zero; a float price goes through its string
+  form; a negative, NaN, infinite, `bool` or string price is refused at the
+  factory with no client built; the return annotation is `ToolReturn`; and
+  seated behind `Ledgering` through a real `Agent`, its three sources are
+  ledgered and the advocate is charged `0.008`.
+- `tests/integration/test_web_search.py` — records the raw response and asserts
+  `usage == {"credits": 1}` for a basic search and `metadata == {"cost":
+  Decimal("0.008")}`. Passed against live Tavily on 2026-11-30.
 
 ## Open questions
 
-*Filled in when this PR starts.*
+- **A `usage` with no `credits`** is charged one credit, like a missing
+  `usage`. The spec names only the second; both mean Tavily did not say. Not
+  binding enough for an ADR.

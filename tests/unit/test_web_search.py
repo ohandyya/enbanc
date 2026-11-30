@@ -1,35 +1,45 @@
-"""The default tool's mapping, its request, and every path a live Tavily will not produce.
+"""The default tool's mapping, its request, its cost, and every path a live Tavily will not
+produce.
 
-Pins `docs/design/evidence.md` ("The default tool") and the seam
+Pins `docs/design/evidence.md` ("The default tool"), `docs/design/cost.md` ("The default
+tool's cost") and the seam
 `docs/design/testing.md` ("Faking Tavily") fixes: the Tavily client class is monkeypatched
 in the module that defines the tool, and the real factory is driven throughout. The fake
 replaces Tavily, never `web_search` — a test that stubbed the tool would assert nothing.
 
 **The canned response is the shape the live service actually sends**, down to `raw_content`
-arriving as a null on every result and the three null-or-empty top-level extras. That
+arriving as a null on every result, the three null-or-empty top-level extras, and the
+`usage` that `include_usage=True` adds. That
 matters more than tidiness: this tier holds the edge cases precisely because a live Tavily
 cannot be asked for them, and the argument only holds while the happy path is real.
 
-Nothing here needs a model. This is a function calling an HTTP client, and the agent that
-would call it does not exist yet.
+Nearly nothing here needs a model. This is a function calling an HTTP client; the one test
+that seats it behind a `FunctionModel` is the claim that its cost reaches the charge with
+nothing added by the caller.
 """
 
 import inspect
 from dataclasses import dataclass, field
-from typing import Any
+from decimal import Decimal
+from typing import Any, cast
 
 import pytest
+from pydantic_ai import Agent, ToolReturn
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.toolsets import CombinedToolset, FunctionToolset
 from tavily import AsyncTavilyClient
 from tavily import errors as tavily_errors
 
-from enbanc import Source
+from enbanc import Retrieval, Source, ToolFailure, Verdict
+from enbanc._ledgering import Ledgering
 from enbanc.tools import _web_search as module
 from enbanc.tools import web_search
 
 
 def _live_response() -> dict[str, Any]:
     """One live Tavily response, recorded against `tavily-python` 0.8.1 by a
-    `search(query, max_results=…)` passing nothing else.
+    `search(query, max_results=…, include_usage=True)` passing nothing else.
 
     Every per-result field the service returns is here, and every one the tool drops is here
     too, so the mapping is exercised against what it will really be handed.
@@ -66,8 +76,16 @@ def _live_response() -> dict[str, Any]:
             },
         ],
         "response_time": 1.41,
+        "usage": {"credits": 1},
         "request_id": "9c2f1ad4-6b70-4c2e-8f0a-2b5d3e9a7c11",
     }
+
+
+def sources_of(result: ToolReturn) -> list[Source]:
+    """What the search found, narrowed from `ToolReturn`'s deliberately broad type."""
+    sources = result.return_value
+    assert isinstance(sources, list)
+    return cast(list[Source], sources)
 
 
 @dataclass
@@ -116,7 +134,7 @@ def tavily(monkeypatch: pytest.MonkeyPatch) -> FakeTavily:
 async def test_each_result_becomes_one_source_in_order(tavily: FakeTavily) -> None:
     """`url` to `reference`, `title` to `label`, `content` to `content`. The mapping is
     the tool; everything else in this module is a consequence of it."""
-    sources = await web_search(api_key="tvly-test")("schedule c net profit")
+    sources = sources_of(await web_search(api_key="tvly-test")("schedule c net profit"))
 
     assert sources == [
         Source(
@@ -142,23 +160,28 @@ async def test_nothing_tavily_returned_beside_the_three_fields_survives(
 ) -> None:
     """`evidence.md` drops five things and gives a reason for each. Asserting the surviving
     set covers all five at once, and keeps covering them if Tavily adds a sixth."""
-    sources = await web_search(api_key="tvly-test")("schedule c net profit")
+    sources = sources_of(await web_search(api_key="tvly-test")("schedule c net profit"))
 
     assert [set(source.model_dump()) for source in sources] == [
         {"reference", "content", "label"}
     ] * 3
 
 
-async def test_the_request_carries_the_query_and_the_count_and_nothing_else(
+async def test_the_request_carries_the_query_the_count_and_the_usage_flag_and_nothing_else(
     tavily: FakeTavily,
 ) -> None:
-    """ "Nothing that changes the response shape" is a claim about the *request*, and this
-    is where it is checked. Every response-shaping parameter defaults to `None` and is
-    stripped from the body, so asking for nothing is how `raw_content`, `favicon` and the
-    top-level `answer` are declined."""
+    """ "Nothing that changes the results" is a claim about the *request*, and this is where
+    it is checked. Every response-shaping parameter defaults to `None` and is stripped from
+    the body, so asking for nothing is how `raw_content`, `favicon` and the top-level
+    `answer` are declined. `include_usage` is the one thing asked for: it adds `usage`, which
+    is read for the cost and never ledgered."""
     await web_search(api_key="tvly-test")("schedule c net profit")
 
-    assert tavily.request() == {"query": "schedule c net profit", "max_results": 5}
+    assert tavily.request() == {
+        "query": "schedule c net profit",
+        "max_results": 5,
+        "include_usage": True,
+    }
 
 
 async def test_the_key_reaches_the_client_and_one_client_serves_every_call(
@@ -193,10 +216,10 @@ async def test_coming_up_empty_returns_an_empty_list_and_does_not_raise(
     "What tools may do". Raising would end the proceeding over a search that found
     nothing."""
     tavily.response = {**_live_response(), "results": []}
-    assert await web_search(api_key="tvly-test")("nothing matches this") == []
+    assert sources_of(await web_search(api_key="tvly-test")("nothing matches this")) == []
 
     tavily.response = {"query": "nothing matches this", "response_time": 0.4}
-    assert await web_search(api_key="tvly-test")("nothing matches this") == []
+    assert sources_of(await web_search(api_key="tvly-test")("nothing matches this")) == []
 
 
 @pytest.mark.parametrize("field_name", ["url", "content"])
@@ -216,7 +239,7 @@ async def test_a_row_without_a_locator_or_text_is_skipped_and_its_siblings_survi
         response["results"][1][field_name] = None
     tavily.response = response
 
-    sources = await web_search(api_key="tvly-test")("schedule c net profit")
+    sources = sources_of(await web_search(api_key="tvly-test")("schedule c net profit"))
 
     assert [source.label for source in sources] == [
         "About Schedule C (Form 1040)",
@@ -231,7 +254,7 @@ async def test_a_row_without_a_title_keeps_its_place_with_no_label(tavily: FakeT
     del response["results"][0]["title"]
     tavily.response = response
 
-    sources = await web_search(api_key="tvly-test")("schedule c net profit")
+    sources = sources_of(await web_search(api_key="tvly-test")("schedule c net profit"))
 
     assert len(sources) == 3
     assert sources[0].label is None
@@ -282,4 +305,127 @@ def test_the_returned_function_is_what_the_model_will_see_called() -> None:
     search = web_search(api_key="tvly-test")
 
     assert search.__name__ == "web_search"
-    assert search.__doc__
+    assert search.__doc__ == "Search the web and return the results, most relevant first."
+    # The return type changed under 0048; the name and description the model sees did not.
+    assert inspect.signature(search).return_annotation is ToolReturn
+
+
+# --- What a search costs ---------------------------------------------------------------------
+
+
+async def test_the_cost_is_the_credits_tavily_reported_times_the_credit_price(
+    tavily: FakeTavily,
+) -> None:
+    """Tavily's figure, not one `enbanc` derives — so an advanced search, or a price change
+    on Tavily's side, is reported as charged."""
+    tavily.response = {**_live_response(), "usage": {"credits": 2}}
+
+    result = await web_search(api_key="tvly-test", credit_price=Decimal("0.0075"))("q")
+
+    assert result.metadata == {"cost": Decimal("0.0150")}
+
+
+async def test_one_credit_at_the_default_price_is_eight_tenths_of_a_cent(
+    tavily: FakeTavily,
+) -> None:
+    result = await web_search(api_key="tvly-test")("q")
+
+    assert result.metadata == {"cost": Decimal("0.008")}
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [pytest.param(..., id="absent"), pytest.param(None, id="null"), pytest.param({}, id="empty")],
+)
+async def test_a_response_that_does_not_say_is_charged_one_credit(
+    tavily: FakeTavily, usage: Any
+) -> None:
+    """The basic search this tool makes, rather than free — a zero would understate the
+    spend a budget governs. A `usage` with no `credits` has said no more than an absent
+    one, so it is read the same way."""
+    response = _live_response()
+    if usage is ...:
+        del response["usage"]
+    else:
+        response["usage"] = usage
+    tavily.response = response
+
+    result = await web_search(api_key="tvly-test", credit_price=Decimal("0.01"))("q")
+
+    assert result.metadata == {"cost": Decimal("0.01")}
+    assert len(sources_of(result)) == 3
+
+
+async def test_a_zero_credit_price_reports_zero(tavily: FakeTavily) -> None:
+    """How a caller opts out: the cost is still stated, as nothing."""
+    result = await web_search(api_key="tvly-test", credit_price=Decimal(0))("q")
+
+    assert result.metadata == {"cost": Decimal(0)}
+
+
+async def test_a_float_credit_price_goes_through_its_string_form(tavily: FakeTavily) -> None:
+    """The rule `as_cost` holds every cost to, applied once at the factory."""
+    result = await web_search(api_key="tvly-test", credit_price=0.008)("q")  # type: ignore[arg-type]
+
+    assert result.metadata == {"cost": Decimal("0.008")}
+
+
+@pytest.mark.parametrize(
+    ("price", "error"),
+    [
+        (Decimal("-0.008"), ValueError),
+        (Decimal("NaN"), ValueError),
+        (float("inf"), ValueError),
+        (True, TypeError),
+        ("0.008", TypeError),
+    ],
+    ids=["negative", "nan", "inf", "bool", "str"],
+)
+def test_a_price_that_is_not_one_is_refused_when_the_factory_is_called(
+    tavily: FakeTavily, price: Any, error: type[Exception]
+) -> None:
+    """At the line that wrote it, not at the first search — and before a client is built."""
+    with pytest.raises(error):
+        web_search(api_key="tvly-test", credit_price=price)
+
+    assert tavily.api_keys == []
+
+
+class _Side(Verdict):
+    YES = "yes"
+
+
+async def test_seated_behind_the_ledger_its_sources_are_ledgered_and_its_cost_charged(
+    tavily: FakeTavily,
+) -> None:
+    """The point of 0048: a caller who seats `web_search(api_key=...)` and does nothing else
+    is charged what Tavily charged. Driven through a real `Agent` for the reason
+    `test_tool_cost.py` gives — the toolset is `replace()`d inside the run."""
+    ledger: list[Retrieval[_Side]] = []
+    failures: list[ToolFailure[_Side]] = []
+    costs: dict[_Side, Decimal] = {}
+    toolset = Ledgering[_Side](
+        wrapped=CombinedToolset([FunctionToolset[None](tools=[web_search(api_key="tvly-test")])]),
+        advocate=_Side.YES,
+        ledger=ledger,
+        failures=failures,
+        tool_costs=costs,
+    )
+    called = False
+
+    def emit(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal called
+        if called:
+            return ModelResponse(parts=[TextPart("done")])
+        called = True
+        return ModelResponse(parts=[ToolCallPart("web_search", {"query": "schedule c"})])
+
+    await Agent(FunctionModel(emit), toolsets=[toolset], deps_type=type(None)).run("retrieve")
+
+    assert [(row.id, row.tool, row.reference) for row in ledger] == [
+        ("s1", "web_search", "https://www.irs.gov/forms-pubs/about-schedule-c-form-1040"),
+        ("s2", "web_search", "https://www.irs.gov/instructions/i1040sc"),
+        ("s3", "web_search", "https://www.sba.gov/business-guide/manage-your-business/pay-taxes"),
+    ]
+    assert costs == {_Side.YES: Decimal("0.008")}
+    assert failures == []

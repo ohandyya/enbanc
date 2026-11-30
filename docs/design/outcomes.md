@@ -394,7 +394,9 @@ Add the four and you get `requests=11`, `input_tokens=61402`: the total is
 derived, so it cannot drift from its parts.
 
 **Tool cost is `Decimal('0')` for every advocate, and so is `cost`.**
-Neither `psql` nor this `web_search` states a price, so every call is free
+Neither `psql` nor this `web_search` states a price — the outcomes fake it, as
+[`testing.md`](./testing.md) describes, and a real one would report what Tavily
+charged ([`cost.md`](./cost.md#the-default-tools-cost)) — so every call is free
 rather than unknown; and the usage rows carry no `cost`, so they add nothing to
 the total. That zero is a floor, not a claim that the models were free. A
 tribunal that prices its tools and runs a

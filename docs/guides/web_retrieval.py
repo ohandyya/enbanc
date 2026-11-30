@@ -20,6 +20,7 @@ import os
 import sys
 from decimal import Decimal
 
+from pydantic_ai import Tool
 from pydantic_ai.models import infer_model
 from pydantic_ai.usage import UsageLimits
 
@@ -88,10 +89,20 @@ def cited_pages(hearing: Hearing[OffersHookah], side: OffersHookah) -> list[str]
     return list(pages)
 
 
+# What a Tavily credit costs on your plan. `web_search` reports each search's credits times
+# this; declared on the `Tool` as well, it charges a search that timed out, which reported
+# nothing. Set it to your plan's price.
+TAVILY_CREDIT_PRICE = Decimal("0.008")
+
+
 async def main() -> list[Hearing[OffersHookah]]:
     model = infer_model(os.environ.get("ENBANC_MODEL", "openai:gpt-6-luna"))
     tavily_key = os.environ.get("TAVILY_API_KEY") or sys.exit("Set TAVILY_API_KEY to run this.")
-    search = web_search(api_key=tavily_key, max_results=3)
+    search = Tool(
+        web_search(api_key=tavily_key, max_results=3, credit_price=TAVILY_CREDIT_PRICE),
+        timeout=15.0,
+        metadata={"cost": TAVILY_CREDIT_PRICE},
+    )
 
     tribunal = Tribunal(
         question="Does the business in this case offer hookah to its customers?",
@@ -138,7 +149,14 @@ async def main() -> list[Hearing[OffersHookah]]:
                     print(f"    - {page}")
             case Undecided(reason=reason):
                 print(f"  UNDECIDED: the {reason} ran out before a ruling.")
-        print(f"  ({hearing.rounds} round(s), cost ${hearing.usage.cost})")
+        # 7. What it cost. `usage.cost` is the models' spend — `None` when genai-prices does
+        #    not know the model, which means unpriced, not free. `tool_cost` is what the
+        #    searches reported. `cost` is the two added: everything that could be priced.
+        llm_cost = "unpriced" if hearing.usage.cost is None else f"${hearing.usage.cost}"
+        print(f"  Rounds:        {hearing.rounds}")
+        print(f"  LLM cost:      {llm_cost}")
+        print(f"  Tool cost:     ${hearing.tool_cost}")
+        print(f"  Total cost:    ${hearing.cost}")
 
     # Returned so `tests/e2e/` can run this exact file and check each hearing.
     return hearings

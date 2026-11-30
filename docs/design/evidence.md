@@ -524,7 +524,8 @@ Advocate(tools=[web_search(api_key=...)])
 ```
 
 `web_search` searches the web through [Tavily](https://tavily.com) and returns
-`list[Source]`, one per result:
+`list[Source]`, one per result, wrapped in a `ToolReturn` that reports what the
+search cost ([`cost.md`](./cost.md#the-default-tools-cost)):
 
 | Tavily result field | `Source` |
 |---|---|
@@ -546,7 +547,7 @@ the record cannot say the advocate saw it; that is accepted, because a row
 without a reference is precisely what the ledger has no way to hold. A missing
 `title` is not an error at all: `label` is optional and becomes `None`.
 
-The rest of the response is dropped:
+The rest of the response never reaches the ledger:
 
 - **`score` and `id`** are always returned and neither is a locator. Tavily's
   `id` is tempting as a ready-made citation handle, and it is the wrong one: it
@@ -567,12 +568,18 @@ The rest of the response is dropped:
   synthesized across sources, so there is no single reference behind it. An
   advocate wanting that synthesis can read the results and write it as its
   claim, where a claim belongs.
+- **The top-level `usage`** — the credits the request used — is the one thing
+  `web_search` does ask for, with `include_usage=True`. It is read for the
+  search's cost and goes no further, and asking for it changes nothing in the
+  results.
 
-`web_search` therefore sends `query` and `max_results` and nothing that changes
-the response shape.
+`web_search` therefore sends `query`, `max_results` and `include_usage`, and
+nothing that changes the results.
 
 **`max_results` is the factory's, not the model's**, and the signature is
-`web_search(api_key, *, max_results=5)` — the shape
+`web_search(api_key, *, max_results=5, credit_price=Decimal("0.008"))` —
+`credit_price` is the subject of [`cost.md`](./cost.md#the-default-tools-cost),
+and the rest is the shape
 [`docstore_search(client, *, limit=5)`](#step-3--a-factory-when-the-tool-needs-configuration)
 already has, since these are the same kind of object. How much lands in the
 ledger is the caller's to control, and a `max_results` in front of the model
@@ -583,7 +590,8 @@ decision about the size of the record and not about search quality. The default
 is why `web_search(api_key=...)` is the whole call everywhere it appears.
 
 It is **written against Tavily's own SDK** as a plain async function returning
-`Source` — Step 3 above, with nothing added. PydanticAI ships a
+`Source` — Step 3 above, with nothing added but the `ToolReturn` any tool may
+use to [report its cost](./cost.md#what-tools-cost). PydanticAI ships a
 `tavily_search_tool` of its own and `enbanc` deliberately does not wrap it: that
 one returns `TypedDict`s, so using it would require an adapter layer between the
 tool and the ledger that no user's tool ever has. The default tool would then

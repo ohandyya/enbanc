@@ -22,6 +22,7 @@ import os
 import sys
 from decimal import Decimal
 
+from pydantic_ai import Tool
 from pydantic_ai.models import infer_model
 from pydantic_ai.usage import UsageLimits
 
@@ -127,11 +128,22 @@ def loan_file(documents: dict[str, dict[str, tuple[str, str]]]):
     return find_documents
 
 
+# What a Tavily credit costs on your plan. `web_search` reports each search's credits times
+# this; declared on the `Tool` as well, it charges a search that timed out, which reported
+# nothing. Set it to your plan's price.
+TAVILY_CREDIT_PRICE = Decimal("0.008")
+
+
 async def main() -> Hearing[LoanDecision]:
     # The model is yours to build and inject; enbanc works with any pydantic-ai Model.
     model = infer_model(os.environ.get("ENBANC_MODEL", "openai:gpt-6-luna"))
     tavily_key = os.environ.get("TAVILY_API_KEY") or sys.exit("Set TAVILY_API_KEY to run this.")
     find_documents = loan_file(DOCUMENTS)
+    search = Tool(
+        web_search(api_key=tavily_key, max_results=2, credit_price=TAVILY_CREDIT_PRICE),
+        timeout=15.0,
+        metadata={"cost": TAVILY_CREDIT_PRICE},
+    )
 
     tribunal = Tribunal(
         question="Shall the bank lend applicant A-1027 $60,000 over 60 months?",
@@ -143,7 +155,7 @@ async def main() -> Hearing[LoanDecision]:
         # The toolboxes differ on purpose — each side brings the evidence it needs.
         advocates={
             LoanDecision.APPROVE: Advocate(
-                tools=[find_documents, web_search(api_key=tavily_key, max_results=2)],
+                tools=[find_documents, search],
                 guidance="Use web search to show the employer, and so the raise, is stable.",
             ),
             LoanDecision.DENY: Advocate(

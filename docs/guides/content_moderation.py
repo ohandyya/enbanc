@@ -23,6 +23,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from pydantic_ai import Tool
 from pydantic_ai.models import infer_model
 from pydantic_ai.usage import UsageLimits
 
@@ -151,10 +152,21 @@ def print_citations(transcript: Transcript[Any], advocate: Verdict, exhibits: li
         print(f'      "{exhibit.content}"')
 
 
+# What a Tavily credit costs on your plan. `web_search` reports each search's credits times
+# this; declared on the `Tool` as well, it charges a search that timed out, which reported
+# nothing. Set it to your plan's price.
+TAVILY_CREDIT_PRICE = Decimal("0.008")
+
+
 async def main() -> Hearing[ModerationDecision]:
     model = infer_model(os.environ.get("ENBANC_MODEL", "openai:gpt-6-luna"))
     tavily_key = os.environ.get("TAVILY_API_KEY") or sys.exit("Set TAVILY_API_KEY to run this.")
-    tools = [moderation_file(RECORDS), web_search(api_key=tavily_key, max_results=2)]
+    search = Tool(
+        web_search(api_key=tavily_key, max_results=2, credit_price=TAVILY_CREDIT_PRICE),
+        timeout=15.0,
+        metadata={"cost": TAVILY_CREDIT_PRICE},
+    )
+    tools = [moderation_file(RECORDS), search]
 
     tribunal = Tribunal(
         question=f"What should moderators do with post {POST.post_id}?",
