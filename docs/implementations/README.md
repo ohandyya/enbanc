@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Implementations
@@ -47,9 +47,13 @@ hunt for inbound links.
 | 21 | [`local-file-tool.md`](./local-file-tool.md) | — | — | `draft` |
 | 22 | [`web-search-images.md`](./web-search-images.md) | — | — | `draft` |
 | 23 | [`sql-tool.md`](./sql-tool.md) | 21 | — | `draft` |
+| 24 | [`tool-cost.md`](./tool-cost.md) | — | — | `draft` |
+| 25 | [`web-search-cost.md`](./web-search-cost.md) | 24 | — | `draft` |
 
 Rows 16 onward are the plan past `0.1.0`: 16 ships alone as `0.1.1`, and 18
-and 20–22 make up `0.2.0`. Row 23 follows, in a release not yet chosen. Why it is in this order, and what was left out, is
+and 20–22 make up `0.2.0`. Row 23 follows, in a release not yet chosen. Rows 24 and 25 add cost tracking
+([`../design/cost.md`](../design/cost.md)); they add public API, so they ship in
+a minor release, also not yet chosen. Why it is in this order, and what was left out, is
 in [the 2026-10-18 journal entry](../journal/2026-10-18-planning-past-zero-one-zero.md).
 
 ## Naming
