@@ -1,5 +1,6 @@
 ---
-status: draft
+status: current
+pr: 40
 updated: 2026-11-30
 ---
 

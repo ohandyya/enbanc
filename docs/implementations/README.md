@@ -47,7 +47,7 @@ hunt for inbound links.
 | 21 | [`local-file-tool.md`](./local-file-tool.md) | — | — | `draft` |
 | 22 | [`web-search-images.md`](./web-search-images.md) | — | — | `draft` |
 | 23 | [`sql-tool.md`](./sql-tool.md) | 21 | — | `draft` |
-| 24 | [`tool-cost.md`](./tool-cost.md) | — | — | `draft` |
+| 24 | [`tool-cost.md`](./tool-cost.md) | — | 40 | `current` |
 | 25 | [`web-search-cost.md`](./web-search-cost.md) | 24 | — | `draft` |
 
 Rows 16 onward are the plan past `0.1.0`: 16 ships alone as `0.1.1`, and 18
