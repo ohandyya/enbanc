@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Packaging
@@ -40,6 +40,8 @@ module is what makes [`import enbanc` inert](#what-import-enbanc-may-do).
 ```text
 src/enbanc/
   __init__.py        the export surface
+  _cost.py           what a cost must be, reading one out of metadata, and
+                       the total of models plus tools
   _verdicts.py       Verdict, VerdictT, the reserved "judge", Participant
   _inputs.py         Statute, Case
   _evidence.py       Source, Exhibit, _Exhibit

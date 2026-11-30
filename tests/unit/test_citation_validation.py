@@ -49,6 +49,7 @@ def toolset(
         advocate=advocate,
         ledger=ledger,
         failures=[],
+        tool_costs={},
     )
 
 

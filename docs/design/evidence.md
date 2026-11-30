@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Evidence
@@ -150,6 +150,14 @@ re-running it mean anything: they arrive validated, so a parameter your tool
 defaults appears in the reference even when the model omitted it. This branch is
 what keeps every existing PydanticAI tool and every MCP server usable with no
 adaptation at all. Returning `Source` is an upgrade, not an entry fee.
+
+**A tool that returns PydanticAI's `ToolReturn` is ledgered by its
+`return_value`**, exactly as it would have been had it returned that value bare
+— a `Source`, a list of them, or anything else. `ToolReturn` is how a call
+[reports its cost](./cost.md#reporting-a-cost-from-the-call), in `metadata`,
+which never reaches the advocate. One that also sets `content` or `tools` would
+put something in front of the advocate that the ledger does not hold, so it
+raises `TypeError` instead.
 
 **2. The advocate sees the ids.** What reaches the model is the content it would
 have seen anyway, with an id attached to each source:
@@ -375,7 +383,7 @@ tool. See [`0030`](../decisions/0030-the-retry-budgets.md).
 
 ## Adding your own tool
 
-Three steps, each one optional after the first.
+Four steps, each one optional after the first.
 
 ### Step 1 — any async function is already a tool
 
@@ -480,6 +488,32 @@ docstring. PydanticAI reads `__name__` and `__doc__` off the function it is
 handed, so a factory that returns `async def _inner(...)` puts a tool called
 `_inner` in front of the model. The closure above is named `find_filings` for
 that reason, not for style.
+
+### Step 4 — say what a call costs, when it costs something
+
+A tool that names no price is counted as free, which is right for a warehouse
+query and wrong for a paid API. Declare a price on the `Tool` — or on a whole
+toolset with `with_metadata`, which is how an MCP server gets one — or report
+what each call spent from the call itself:
+
+```python
+from decimal import Decimal
+from pydantic_ai import Tool, ToolReturn
+
+# Declared where the tool is wired up: a price per call.
+Advocate(tools=[Tool(find_filings, metadata={"cost": Decimal("0.02")})])
+
+# Reported by the call: what this call spent.
+async def ocr_filings(applicant: str) -> ToolReturn:
+    """Fetch and OCR an applicant's filings."""
+    sources, pages = await _fetch_and_ocr(applicant)
+    return ToolReturn(return_value=sources, metadata={"cost": pages * PER_PAGE})
+```
+
+Still no `enbanc` import: both are PydanticAI's own vocabulary. The figures land
+in `hearing.tool_cost_by_advocate` and count against a budget's `cost_limit`.
+[`cost.md`](./cost.md#what-tools-cost) has the rules — which one wins, what a
+failed call is charged, and what a cost must be.
 
 ## The default tool
 

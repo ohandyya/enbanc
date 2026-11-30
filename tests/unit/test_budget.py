@@ -1,7 +1,8 @@
 """The budget check: a proceeding-wide envelope, tested between rounds and never inside one.
 
-`docs/design/execution.md` ("The budget check") and
-`docs/decisions/0024-a-budget-stops-the-proceeding-between-rounds.md`. A budget that is reached
+`docs/design/execution.md` ("The budget check"), `docs/design/cost.md` ("A budget counts
+both"), `docs/decisions/0024-a-budget-stops-the-proceeding-between-rounds.md`, and
+`docs/decisions/0046-a-budget-counts-tool-spend.md`. A budget that is reached
 is an *outcome* — `Undecided(reason='budget')` on a `Hearing` — so every test here ends with a
 hearing in hand, and none of them expects `UsageLimitExceeded` to reach the caller.
 
@@ -16,10 +17,11 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from pydantic_ai import Tool
 from pydantic_ai.exceptions import CostNotFoundWarning
 from pydantic_ai.usage import UsageLimits
 
-from enbanc import Case, Continuance, Ruling, Tribunal, Undecided
+from enbanc import Advocate, Case, Continuance, Ruling, Source, Tribunal, Undecided
 
 Kwargs = Callable[[], dict[str, Any]]
 
@@ -210,3 +212,64 @@ async def test_a_priced_proceeding_is_stopped_by_its_cost(
     assert hearing.outcome == Undecided(reason="budget")
     assert hearing.rounds == 2
     assert hearing.usage.cost == Decimal("0.60")
+
+
+async def _searching(query: str) -> list[Source]:
+    """`psql`, priced: every advocate searches with it in every turn the script names."""
+    return [Source(reference="warehouse://w2", content="wages: 131,400")]
+
+
+def _priced_tools(kwargs: dict[str, Any], price: Decimal) -> dict[str, Any]:
+    priced = Tool(_searching, name="psql", metadata={"cost": price})
+    return {v: Advocate(tools=[priced]) for v in kwargs["verdicts"]}
+
+
+async def test_a_budget_counts_tool_spend(
+    outcomes_kwargs: Kwargs, bench: Callable[..., Any], case: Case
+) -> None:
+    """The same proceeding as above, but every advocate's round-1 search costs a dime.
+
+    Round 1 is then $0.40 of models plus $0.30 of searches — over $0.60 — so the proceeding
+    stops at the first boundary, where models alone would have let round 2 run.
+    """
+    kwargs = outcomes_kwargs()
+    approve, deny, refer = list(kwargs["verdicts"])
+    priced = dict.fromkeys([approve, deny, refer, "judge"], Decimal("0.10"))
+    hearing = await _hear(
+        outcomes_kwargs,
+        bench,
+        case,
+        advocates=_priced_tools(kwargs, Decimal("0.10")),
+        budget=UsageLimits(cost_limit=Decimal("0.60"), request_limit=None),
+        scripted={"costs": priced, "searches": {approve, deny, refer}},
+    )
+
+    assert hearing.outcome == Undecided(reason="budget")
+    assert hearing.rounds == 1
+    assert hearing.usage.cost == Decimal("0.70")  # four requests, three of them searching
+    assert hearing.tool_cost == Decimal("0.30")
+    assert hearing.cost == Decimal("1.00")
+
+
+async def test_an_unpriced_model_still_warns_and_the_tool_spend_is_enforced(
+    outcomes_kwargs: Kwargs, bench: Callable[..., Any], case: Case
+) -> None:
+    """Priced tools do not hide an unpriced model: the warning reads the model total before
+    the tool cost is added. And `cost_limit` now enforces the floor it can see."""
+    kwargs = outcomes_kwargs()
+    approve, deny, refer = list(kwargs["verdicts"])
+    with pytest.warns(CostNotFoundWarning) as caught:
+        hearing = await _hear(
+            outcomes_kwargs,
+            bench,
+            case,
+            advocates=_priced_tools(kwargs, Decimal("0.10")),
+            budget=UsageLimits(cost_limit=Decimal("0.25"), request_limit=None),
+            scripted={"searches": {approve, deny, refer}},
+        )
+
+    assert len([w for w in caught if issubclass(w.category, CostNotFoundWarning)]) == 1
+    assert hearing.outcome == Undecided(reason="budget")
+    assert hearing.rounds == 1
+    assert hearing.tool_cost == Decimal("0.30")
+    assert hearing.cost == Decimal("0.30")  # the models are unpriced, so the tools alone

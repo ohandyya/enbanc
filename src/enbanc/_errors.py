@@ -11,10 +11,13 @@ See `docs/design/api.md` ("When something goes wrong"),
 `docs/decisions/0012-a-failure-cancels-the-round.md`.
 """
 
+from collections.abc import Mapping
+from decimal import Decimal
 from typing import Generic
 
 from pydantic_ai.usage import RunUsage
 
+from ._cost import tool_cost_of, total_cost
 from ._transcript import Transcript
 from ._verdicts import JUDGE, Participant, VerdictT
 
@@ -78,6 +81,10 @@ class ProceedingFailed(EnbancError, Generic[VerdictT]):
     accumulator can fix: cancellation is client-side and does not un-bill tokens a provider
     has already generated.
 
+    **`tool_cost_by_advocate` follows the same rules**, and `tool_cost` and `cost` are floors
+    too: a call cut short by the failure is charged only its declared price, never the figure
+    it would have reported had it returned. See `docs/design/cost.md`.
+
     One consequence of being both generic and an exception, worth knowing because it presents
     as a puzzle: `except ProceedingFailed[LoanDecision]` is a **`TypeError` at runtime** —
     Python matches exceptions on the class, not the parameterization. Catch the bare class
@@ -91,6 +98,7 @@ class ProceedingFailed(EnbancError, Generic[VerdictT]):
         round: int,  # the record's word for it; `round_` here would read as a typo
         transcript: Transcript[VerdictT],
         usage_by_participant: dict[Participant[VerdictT], RunUsage],
+        tool_cost_by_advocate: Mapping[VerdictT, Decimal] | None = None,
     ) -> None:
         # `str(participant)` rather than the member itself: `repr()` of a StrEnum member is
         # `<LoanDecision.DENY: 'deny'>`, and leaking a Python identifier into a message is the
@@ -101,6 +109,11 @@ class ProceedingFailed(EnbancError, Generic[VerdictT]):
         self.round = round
         self.transcript = transcript
         self.usage_by_participant = usage_by_participant
+        # The live dict when the orchestrator raises this, like `usage_by_participant`; an empty
+        # one when a caller built a failure without it, as one written for `0.1.x` does.
+        self.tool_cost_by_advocate: Mapping[VerdictT, Decimal] = (
+            tool_cost_by_advocate if tool_cost_by_advocate is not None else {}
+        )
 
     @property
     def usage(self) -> RunUsage:
@@ -113,3 +126,14 @@ class ProceedingFailed(EnbancError, Generic[VerdictT]):
         for spend in self.usage_by_participant.values():
             total += spend
         return total
+
+    @property
+    def tool_cost(self) -> Decimal:
+        """What the advocates' tool calls had cost when the proceeding stopped — a floor."""
+        return tool_cost_of(self.tool_cost_by_advocate)
+
+    @property
+    def cost(self) -> Decimal:
+        """Everything spent before the failure that could be priced, models plus tools. A
+        floor, as `usage` is, and a participant whose `cost` is `None` adds nothing."""
+        return total_cost(self.usage_by_participant, self.tool_cost)

@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-18
+updated: 2026-11-30
 ---
 
 # Progress
@@ -22,23 +22,21 @@ spec: [`design/`](./design/) is.
 
 ## Current state
 
-**Phase:** **`0.1.0` is released** — on PyPI and tagged `v0.1.0` on `2717e1d`
-(#35). All fifteen rows of the build plan are merged; `main` and PyPI are the
-same code. The live tiers ran green on #35, but the library has had a handful of
-live runs in total, all from this repository — nothing yet from an outside
-user. `__all__` holds twenty-nine names. The plan past it exists only as uncommitted
-`draft` docs on the `plan-enhancements` branch; no code has changed since the tag.
+**Phase:** **`0.1.1` is released** (#39); `0.1.0` was the first intended-for-use
+release. All fifteen rows of the original build plan are merged. Tool cost
+tracking (row 24, [`tool-cost.md`](./implementations/tool-cost.md)) is built on
+the `add-token-cost-tracking` branch and open as draft PR #40: green on
+`make check-all` and pre-commit, live tiers not run. Until it merges, `main` and
+PyPI lack it. The library has had few live runs, all from this repository.
 
 Settled and binding across
-[`0001`](./decisions/0001-statute-carries-no-model.md)–[`0043`](./decisions/0043-filings-carry-a-confidence.md).
+[`0001`](./decisions/0001-statute-carries-no-model.md)–[`0048`](./decisions/0048-web-search-reports-what-tavily-charged.md).
 
-**Next up:** The plan past `0.1.0` is rows 16–23 of
-[`implementations/`](./implementations/README.md), all `draft`, with nothing
-built. Row 16 is first:
-[`round-one-advocate.md`](./implementations/round-one-advocate.md), the
-round-1 `advocate` fix, which ships alone as `0.1.1`. Settling it is CLAUDE.md
-rule 7 (prose, ADR, bullet removed), and the change is `p2`. Why the plan is
-ordered this way, and what was deferred, is in the
+**Next up:** Land #40, then row 25,
+[`web-search-cost.md`](./implementations/web-search-cost.md): make the bundled
+`web_search` report what Tavily charged (`0048`). It depends on #40's `ToolReturn`
+unwrapping. After that the `draft` rows 16–23 of
+[`implementations/`](./implementations/README.md) remain; the ordering is in the
 [2026-10-18 journal entry](./journal/2026-10-18-planning-past-zero-one-zero.md).
 
 Things the next session should carry:
@@ -99,6 +97,21 @@ Four, all filed in the design docs — linked, not copied:
   never checked against its ledger row.
 
 ## Log
+
+### 2026-11-30 — tool cost tracking
+
+**Did:** Designed (`cost.md`, ADRs `0044`–`0048`) and built tool cost: a tool
+reports a cost via `ToolReturn` metadata or declares a price, `Hearing` and
+`ProceedingFailed` carry it, and a budget's `cost_limit` counts it. The README
+sample shows it. PR #40 is open as a draft.
+
+**Stopped at:** The hook-up of `web_search` to report Tavily's credits is not
+started (row 25). `docs/implementations/schemas.md` still links to the moved
+`api.md#per-participant`; left as history.
+
+**Why this way:** [`0044`](./decisions/0044-a-tool-call-reports-or-declares-its-cost.md)–[`0048`](./decisions/0048-web-search-reports-what-tavily-charged.md)
+
+**Commits:** 8d57515, 1e878ba, 1ce2ac6
 
 ### 2026-10-18 — the plan past `0.1.0`
 

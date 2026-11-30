@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Public API
@@ -330,7 +330,7 @@ budget=UsageLimits(cost_limit=Decimal("2.00"), request_limit=400)    # a real ce
 ```
 
 The field is kept rather than ignored because `cost_limit` can silently enforce
-nothing: `cost is None` means unpriceable ([below](#usage)), and for an unpriced
+nothing: `cost is None` means unpriceable ([`cost.md`](./cost.md#what-models-cost)), and for an unpriced
 or self-hosted model a request or token ceiling is the only governor that still
 works. `enbanc` warns once, at the first round boundary, when a `cost_limit`
 cannot be priced — a proceeding that rules in round 1 reaches no boundary and is
@@ -747,7 +747,10 @@ class Hearing(BaseModel, Generic[VerdictT]):
     outcome: Outcome[VerdictT]
     transcript: Transcript[VerdictT]
     usage_by_participant: dict[VerdictT | Literal["judge"], RunUsage]
+    tool_cost_by_advocate: dict[VerdictT, Decimal] = {}
     usage: RunUsage              # computed; the sum of the breakdown, see below
+    tool_cost: Decimal           # computed; the sum of tool_cost_by_advocate
+    cost: Decimal                # computed; models plus tools, a floor if a model is unpriced
     rounds: int
 ```
 
@@ -781,6 +784,11 @@ the field is a pointer, not a copy, so callers do not walk the record backwards
 to find the terminal ruling. An `Undecided` is not an entry at all: nobody filed
 it, the transcript ends on the judge's last `Continuance`, and the outcome is
 the tribunal's own statement that no round followed it.
+
+**What the proceeding spent is the tribunal's accounting, beside the record.**
+`usage_by_participant` and `usage` are model spend, `tool_cost_by_advocate` and
+`tool_cost` are what the advocates' tools cost, and `cost` is the total.
+[`cost.md`](./cost.md#reading-the-cost) owns all five.
 
 See [`0005`](../decisions/0005-hear-returns-a-hearing.md) for the wrapper and
 [`0011`](../decisions/0011-exhaustion-is-an-outcome-failure-is-an-error.md) for
@@ -939,7 +947,10 @@ class ProceedingFailed(EnbancError, Generic[VerdictT]):
     round: int
     transcript: Transcript[VerdictT]
     usage_by_participant: dict[VerdictT | Literal["judge"], RunUsage]
+    tool_cost_by_advocate: Mapping[VerdictT, Decimal]
     usage: RunUsage
+    tool_cost: Decimal
+    cost: Decimal
 ```
 
 **No provider exception reaches you bare.** An unreachable model, an advocate
@@ -1012,11 +1023,15 @@ first request holds a `RunUsage` of zeroes — which reads like "spent nothing" 
 means "got nowhere". On a `Hearing` there is no such row, because every
 participant there ran to completion.
 
+`tool_cost_by_advocate`, `tool_cost` and `cost` are floors by the same rules, and
+a tool call cut off by the failure is charged the price its tool declared. See
+[`cost.md`](./cost.md#where-tool-cost-is-reported).
+
 **`ConfigurationError` is not a proceeding failure** and carries no transcript,
 because nothing ran. It is what `Tribunal(...)` raises in four cases: the
 `advocates` mapping misses a verdict, it names one that does not exist, a
 verdict's value is the reserved string `"judge"` (see
-[Per participant](#per-participant)), or a `budget` arrives with its
+[`cost.md` § Per participant](./cost.md#per-participant)), or a `budget` arrives with its
 `request_limit` still at `UsageLimits`' own default of `50` (see
 [The governors](#the-governors)).
 
@@ -1040,91 +1055,24 @@ is no invariant for it to weaken. See
 
 ## Usage
 
-`hearing.usage` is `pydantic_ai.usage.RunUsage`, summed across the judge and
-every advocate. `enbanc` defines no usage type of its own, for the same reason
-it does not parse model strings: PydanticAI already has one that works.
+What a proceeding spent — on models and on tools — is specified in
+[`cost.md`](./cost.md): how each is priced, the per-participant and per-advocate
+breakdowns, the total, and how a budget governs both. The signatures are the
+ones above, on [`Hearing`](#the-result) and
+[`ProceedingFailed`](#when-something-goes-wrong):
 
 ```python
-hearing.usage.requests            # LLM API calls
-hearing.usage.tool_calls          # successful advocate tool calls
-hearing.usage.input_tokens
-hearing.usage.output_tokens
-hearing.usage.cache_read_tokens
-hearing.usage.cost                # Decimal | None, USD, best-effort
-hearing.usage.details             # provider extras
+hearing.usage                     # pydantic_ai.usage.RunUsage — models, judge plus advocates
+hearing.usage_by_participant      # dict[VerdictT | Literal["judge"], RunUsage]
+hearing.tool_cost                 # Decimal — every advocate's tool calls
+hearing.tool_cost_by_advocate     # dict[VerdictT, Decimal]
+hearing.cost                      # Decimal — models plus tools, what could be priced
 ```
 
-Two of these are easy to read wrong:
-
-- **Token buckets are inclusive, not disjoint.** `input_tokens` already contains
-  `cache_read_tokens`, `cache_write_tokens`, and `input_audio_tokens`. Adding
-  them together double-counts.
-- **`cost is None` means unpriceable, not free.** PydanticAI keeps "the provider
-  could not be priced" distinguishable from a genuine zero, and a proceeding
-  that reports `None` has not established that it was cheap.
-
-`RunUsage` is a stdlib dataclass rather than a `BaseModel`, but it ships
-`__get_pydantic_core_schema__`, so it embeds in `Hearing` and serializes with
-the rest of it.
-
-### Per participant
-
-`hearing.usage_by_participant` is the same spend, split by who incurred it: one
-entry per advocate, one for the judge under the key `"judge"`.
-
-```python
-hearing.usage_by_participant
-# {<LoanDecision.APPROVE: 'approve'>: RunUsage(requests=3, input_tokens=14820, ...),
-#  <LoanDecision.DENY: 'deny'>:       RunUsage(requests=4, input_tokens=18960, ...),
-#  <LoanDecision.REFER: 'refer ...'>: RunUsage(requests=2, input_tokens=7310, ...),
-#  'judge':                           RunUsage(requests=2, input_tokens=20312, ...)}
-
-hearing.usage_by_participant["judge"].cost      # what adjudication cost alone
-```
-
-**It exists because the model is per agent.** `Judge` and `Advocate` each take a
-`model` overriding the tribunal's, and a strong judge over cheap advocates is
-advertised above as a one-line change. Nothing about the aggregate says whether
-that trade paid: the judge re-reads the whole record every round while each
-advocate sees less, and there are *n* of them. Comparing two proceedings'
-aggregates does not answer it either — different case, different round count.
-The split is the only place that fact can be read, and it is one the transcript
-does not carry.
-
-**The breakdown is the stored fact; `usage` is its sum.** `RunUsage` adds, so
-the total is computed from the mapping rather than accumulated beside it. There
-is no second place for the two to disagree — the same reason `position` is not
-on `Argument`. `usage` stays because "what did this proceeding cost?" is the
-common question and should not require a fold.
-
-**Every participant appears on a `Hearing`.** Round 1 fans out to every
-advocate, so each has an entry even if it conceded immediately, and the judge
-has one because a proceeding that produced a `Hearing` deliberated at least
-once. No key is a zero placeholder: every one names a participant that actually
-ran. The guarantee is a `Hearing`'s alone —
-[on a failure](#when-something-goes-wrong) keys can be missing.
-
-**Each value is that participant's whole proceeding, not one round.** An
-advocate's entry sums every run it made across every round. There is no
-per-round breakdown: watching cost grow round by round is a cost-*control*
-question, and the governor is still open in
-[`tribunal.md`](./tribunal.md#open-questions).
-
-**An unpriced participant is visible here and invisible in the total.** Adding
-`RunUsage`s treats a `None` cost as zero, so a total whose parts are mixed
-reports the sum of the priceable ones and looks like a complete figure. In the
-breakdown, the participant with `cost=None` names itself. This is the second
-gotcha above with somewhere to land.
-
-**`"judge"` is reserved, and construction enforces it.** Verdicts are a
-`StrEnum`, so a member `JUDGE = "judge"` is equal to and hashes with the judge's
-key: that advocate and the judge would collapse into one entry, silently, in the
-one artifact that exists to attribute spend. `Tribunal(...)` raises
-`ConfigurationError` when any verdict's value is `"judge"` — the same loud
-construction-time check the `advocates` mapping already gets, and it keeps
-`ProceedingFailed.participant` unambiguous for free.
-
-See [`0014`](../decisions/0014-usage-is-broken-down-per-participant.md).
+`enbanc` defines no usage type of its own, for the same reason it does not parse
+model strings: PydanticAI already has one that works. See
+[`0014`](../decisions/0014-usage-is-broken-down-per-participant.md) and
+[`0045`](../decisions/0045-tool-cost-is-reported-beside-usage.md).
 
 ## A note on generic aliases
 

@@ -90,7 +90,9 @@ test tier runs every guide unchanged.
 ```python
 import asyncio
 import os
+from decimal import Decimal
 
+from pydantic_ai import ToolReturn
 from pydantic_ai.models import infer_model
 
 from enbanc import (
@@ -106,9 +108,12 @@ class LoanApplication(Case):        # the facts of one decision, given a schema
     applicant: str
     income: int
 
-async def credit_file(applicant: str) -> list[Source]:
+async def credit_file(applicant: str) -> ToolReturn:
     """Look up the applicant's credit file."""  # a tool is any async function
-    return [Source(reference=f"bureau://{applicant}", content="Debt-to-income: 0.51")]
+    return ToolReturn(
+        return_value=[Source(reference=f"bureau://{applicant}", content="Debt-to-income: 0.51")],
+        metadata={"cost": Decimal("0.25")},  # optional: what this call cost, in USD
+    )
 
 tribunal = Tribunal(
     question="Shall the bank loan this applicant $500k?",
@@ -140,8 +145,10 @@ async def main() -> None:
             print(f"no verdict: the {reason} ran out")
 
     hearing.transcript              # every filing, in order
-    hearing.usage                   # tokens and cost, judge plus advocates
+    hearing.usage                   # model tokens and cost, judge plus advocates
     hearing.usage_by_participant    # the same spend, split by who incurred it
+    hearing.tool_cost               # what the advocates' tools cost
+    hearing.cost                    # the total, models plus tools: what could be priced
 
 asyncio.run(main())
 ```
@@ -170,6 +177,13 @@ ambiguous, deny" does not read in the artifact as one reached without it.
 
 A tool is a plain async function; there is nothing to register or decorate, and
 `enbanc.tools.web_search` is built the same way yours is.
+
+A tool that costs money can say so, in PydanticAI's own vocabulary. It can
+report what each call cost by returning a `ToolReturn` with `metadata={"cost":
+...}`, as `credit_file` does above. Or a fixed price per call can be declared
+where the tool is wired up, with `Tool(fn, metadata={"cost": ...})`. A tool that
+says neither costs nothing. Tool spend counts toward `hearing.cost` and against
+a budget's `cost_limit`, and [`cost.md`](./docs/design/cost.md) has the rules.
 
 A tribunal that runs out of the envelope it was given — `max_rounds`
 deliberations, or an optional token or cost `budget` — without reaching a

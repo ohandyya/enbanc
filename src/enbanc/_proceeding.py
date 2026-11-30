@@ -39,8 +39,9 @@ See `docs/design/execution.md` ("Piece 3 — round orchestration"),
 
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Final, Generic, TypeVar
 
@@ -57,6 +58,7 @@ from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, DynamicToolse
 from pydantic_ai.usage import RunUsage, UsageLimits
 from typing_extensions import TypeAliasType
 
+from ._cost import tool_cost_of
 from ._errors import ProceedingFailed, ProceedingUnfinished
 from ._evidence import Exhibit, _Exhibit
 from ._filings import (
@@ -299,9 +301,10 @@ class Proceeding(Generic[VerdictT]):
 class _Orchestrator(Generic[VerdictT]):
     """Everything one proceeding owns, and the loop that spends it.
 
-    Constructed by `proceed()` from the pieces a `Tribunal` holds. The four dicts below are
-    `execution.md`'s piece 1 — the history, the `since` cursor, the usage accumulators, and
-    the per-advocate ledgering toolsets — and all four are discarded with this object.
+    Constructed by `proceed()` from the pieces a `Tribunal` holds. The dicts below are
+    `execution.md`'s piece 1 — the history, the `since` cursor, the usage and tool-cost
+    accumulators, and the per-advocate ledgering toolsets — and all are discarded with this
+    object.
     """
 
     question: str
@@ -329,6 +332,9 @@ class _Orchestrator(Generic[VerdictT]):
     usage_by_participant: dict[Participant[VerdictT], RunUsage] = field(
         init=False, default_factory=dict
     )
+    #: What each advocate's tool calls cost, minted at `Decimal("0")` beside its `RunUsage`
+    #: and charged by its `Ledgering`, which holds this same dict — see `docs/design/cost.md`.
+    tool_cost_by_advocate: dict[VerdictT, Decimal] = field(init=False, default_factory=dict)
     ledgerings: dict[VerdictT, Ledgering[VerdictT]] = field(init=False, default_factory=dict)
     advocate_agents: dict[VerdictT, Agent[None, "_Argument[VerdictT] | Concession[VerdictT]"]] = (
         field(init=False, default_factory=dict)
@@ -414,6 +420,7 @@ class _Orchestrator(Generic[VerdictT]):
             advocate=verdict,
             ledger=self.transcript.ledger,
             failures=self.transcript.failures,
+            tool_costs=self.tool_cost_by_advocate,
         )
 
     def _advocate_agent(
@@ -536,6 +543,16 @@ class _Orchestrator(Generic[VerdictT]):
         """
         return self.usage_by_participant.setdefault(participant, RunUsage())
 
+    def _dispatched(self, verdict: VerdictT) -> None:
+        """Mint an advocate's two accumulators, its `RunUsage` and its tool cost, as one event.
+
+        Both follow the same rule — *has a key* and *was dispatched* are the same fact — so
+        both are minted here, before the advocate's task is started
+        (`docs/decisions/0045-tool-cost-is-reported-beside-usage.md`).
+        """
+        self._usage(verdict)
+        self.tool_cost_by_advocate.setdefault(verdict, Decimal(0))
+
     def _snapshot(self) -> Transcript[VerdictT]:
         """The record as it stands, frozen for one turn's rendering.
 
@@ -581,6 +598,7 @@ class _Orchestrator(Generic[VerdictT]):
                         outcome=outcome,
                         transcript=self.transcript,
                         usage_by_participant=self.usage_by_participant,
+                        tool_cost_by_advocate=self.tool_cost_by_advocate,
                         rounds=self.rounds,
                     )
         await out.aclose()
@@ -763,20 +781,20 @@ class _Orchestrator(Generic[VerdictT]):
         slot holds, with its error as `__cause__`
         (`docs/decisions/0012-a-failure-cancels-the-round.md`).
 
-        **Usage is minted at dispatch**, before the task is started rather than inside it, so
-        *dispatched* and *has a key* are one event however soon a sibling's failure cancels
-        the task (`docs/decisions/0028-usage-accumulates-per-participant.md`).
+        **Usage and tool cost are minted at dispatch**, before the task is started rather than
+        inside it, so *dispatched* and *has a key* are one event however soon a sibling's
+        failure cancels the task (`docs/decisions/0028-usage-accumulates-per-participant.md`).
         """
         first = _Unheard[VerdictT]()
         async with anyio.create_task_group() as tg:
             if addressed is None or base is None:
                 for verdict in self.advocates:
-                    self._usage(verdict)
+                    self._dispatched(verdict)
                     start = partial(self._argue, verdict, round, inbox)
                     tg.start_soon(self._heard, first, tg.cancel_scope, verdict, start)
             else:
                 for verdict, questions in addressed.items():
-                    self._usage(verdict)
+                    self._dispatched(verdict)
                     start = partial(self._answer, verdict, questions, round, base, inbox)
                     tg.start_soon(self._heard, first, tg.cancel_scope, verdict, start)
         if first.participant is not None:
@@ -822,6 +840,7 @@ class _Orchestrator(Generic[VerdictT]):
             round=round,
             transcript=self.transcript,
             usage_by_participant=self.usage_by_participant,
+            tool_cost_by_advocate=self.tool_cost_by_advocate,
         )
 
     async def _argue(
@@ -960,16 +979,24 @@ class _Orchestrator(Generic[VerdictT]):
         and so are ignored without a line saying so.
 
         **`check_cost` runs only at the first boundary**, and only for its warning: an
-        unpriceable model makes `cost_limit` enforce nothing, which a caller needs to hear
-        once, not once per round. `check_before_request` applies the cost limit itself and
-        never warns.
+        unpriceable model makes `cost_limit` enforce nothing of the model spend, which a caller
+        needs to hear once, not once per round. `check_before_request` applies the cost limit
+        itself and never warns.
+
+        **The cost compared is the model cost plus the tool cost**
+        (`docs/decisions/0046-a-budget-counts-tool-spend.md`): an unpriced model counts as zero
+        there, so the limit enforces the floor it can see rather than nothing. The warning
+        reads the model total *before* the tool cost is added, so priced tools never hide an
+        unpriced model. With no tool spend the total is the model total, `None` included.
         """
         if self.budget is None:
             return False
-        total = sum(self.usage_by_participant.values(), RunUsage())
+        models = sum(self.usage_by_participant.values(), RunUsage())
+        tools = tool_cost_of(self.tool_cost_by_advocate)
+        total = replace(models, cost=(models.cost or Decimal(0)) + tools) if tools else models
         try:
             if first:
-                self.budget.check_cost(total, warn_if_cost_unavailable=True)
+                self.budget.check_cost(models, warn_if_cost_unavailable=True)
             self.budget.check_before_request(total)
             self.budget.check_tokens(total)
             self.budget.check_before_tool_call(total)

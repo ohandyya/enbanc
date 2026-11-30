@@ -20,19 +20,22 @@ owned by the proceeding, not by this object. `tests/contract/`'s
 `test_a_wrapper_toolset_is_rebuilt_per_run.py` pins the dependency's half of it.
 
 See `docs/design/evidence.md`, `docs/design/execution.md` ("Piece 2 — the ledgering toolset"),
-`docs/design/prompting.md` ("How ledger ids reach the model"),
-`docs/decisions/0019-the-ledger-is-part-of-the-record.md`, and
-`docs/decisions/0022-tool-failures-are-recorded.md`.
+`docs/design/prompting.md` ("How ledger ids reach the model"), `docs/design/cost.md` ("What
+tools cost"), `docs/decisions/0019-the-ledger-is-part-of-the-record.md`,
+`docs/decisions/0022-tool-failures-are-recorded.md`, and
+`docs/decisions/0047-a-failed-tool-call-is-charged-its-declared-price.md`.
 """
 
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Generic
 
-from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai import ModelRetry, RunContext, ToolReturn
 from pydantic_ai.toolsets import ToolsetTool, WrapperToolset
 
+from ._cost import cost_in
 from ._evidence import Source, _Exhibit
 from ._filings import _Argument, _Response
 from ._prompting import render_source
@@ -116,6 +119,25 @@ def render_results(call: str, rows: Sequence[Retrieval[Any]]) -> str:
     return "\n\n".join([header, *blocks])
 
 
+def _unwrapped(returned: ToolReturn, call: str) -> tuple[Any, Decimal | None]:
+    """A `ToolReturn`'s value, to be ledgered as a bare return is, and the cost it reported.
+
+    **`content` and `tools` end the proceeding.** Each would put something in front of the
+    advocate that the ledger does not hold — extra material beside the result, or deferred
+    tools revealed to it — and the ledger is the record of what the advocate's tools gave it
+    (`docs/decisions/0019-the-ledger-is-part-of-the-record.md`). Dropping them silently would
+    change what the tool does without a word, so this raises instead.
+    """
+    for field in ("content", "tools"):
+        if getattr(returned, field) is not None:
+            raise TypeError(
+                f"{call} returned a ToolReturn with {field!r} set; enbanc ledgers only "
+                f"`return_value` and reads only `metadata`, so {field!r} would reach the "
+                f"advocate without entering the record"
+            )
+    return returned.return_value, cost_in(returned.metadata)
+
+
 @dataclass(kw_only=True)
 class Ledgering(WrapperToolset[None], Generic[VerdictT]):
     """One advocate's toolset, wrapped so that everything it returns enters the record.
@@ -130,6 +152,7 @@ class Ledgering(WrapperToolset[None], Generic[VerdictT]):
             advocate=verdict,
             ledger=transcript.ledger,
             failures=transcript.failures,
+            tool_costs=tool_cost_by_advocate,
         )
 
     Routing everything through one wrapper over one combined toolset is what makes *intercepts
@@ -140,6 +163,11 @@ class Ledgering(WrapperToolset[None], Generic[VerdictT]):
     the record the instant it is written, so a proceeding that fails mid-round still carries a
     ledger complete as far as it got, and the lists survive the per-run `replace()` described
     in this module's docstring because the proceeding is what holds them.
+
+    **`tool_costs` is the proceeding's too, for the same reason.** It is the per-advocate
+    breakdown `Hearing.tool_cost_by_advocate` reports, and a `Decimal` held on this object
+    would be a value each run's copy adds to alone. The dict is shared by reference, so a
+    charge made on the copy lands in the proceeding's figure.
 
     **`round` is a mutable field and that is the seam between two lifetimes.** This object
     outlives every round, because the id sequence has to; `Retrieval.round` does not. The
@@ -154,6 +182,7 @@ class Ledgering(WrapperToolset[None], Generic[VerdictT]):
     advocate: VerdictT
     ledger: list[Retrieval[VerdictT]]
     failures: list[ToolFailure[VerdictT]]
+    tool_costs: dict[VerdictT, Decimal]
     round: int = 1
 
     async def call_tool(
@@ -178,12 +207,26 @@ class Ledgering(WrapperToolset[None], Generic[VerdictT]):
         Anything else propagates, ends the round, and surfaces as `ProceedingFailed`: that one
         `except` clause is the whole difference between a degraded advocate and an unheard one.
 
+        **Every call is charged exactly once, in the `finally`** (`docs/design/cost.md`, "Which
+        one counts"). The declared price is read off the tool definition *before* the call, so
+        a malformed one fails the proceeding without the tool running; a returned
+        `ToolReturn`'s reported cost replaces it. The `finally` has no `await` in it, so it runs
+        for a `ModelRetry`, for any other exception and for a cancellation alike — each charged
+        what was declared, because a call that never returned reported nothing
+        (`docs/decisions/0047-a-failed-tool-call-is-charged-its-declared-price.md`). A call
+        whose arguments fail validation never reaches this method and is never charged.
+
         `get_tools` is deliberately not overridden. The wrapper changes nothing about which
         tools the model is offered or what their schemas say — only what comes back.
         """
         call = render_call(name, tool_args)
+        charge = cost_in(tool.tool_def.metadata) or Decimal(0)
         try:
             result = await super().call_tool(name, tool_args, ctx, tool)
+            if isinstance(result, ToolReturn):
+                result, reported = _unwrapped(result, call)
+                if reported is not None:
+                    charge = reported
         except ModelRetry as e:
             self.failures.append(
                 ToolFailure[VerdictT](
@@ -195,6 +238,8 @@ class Ledgering(WrapperToolset[None], Generic[VerdictT]):
                 )
             )
             raise
+        finally:
+            self.tool_costs[self.advocate] = self.tool_costs.get(self.advocate, Decimal(0)) + charge
         rows = self._ledger_rows(name, call, as_sources(result, fallback_reference=call))
         self.ledger.extend(rows)
         return render_results(call, rows)
