@@ -33,3 +33,4 @@ htmlcov/
 .claude/settings.local.json
 local/
 pr_summary.md
+pr_review.md
