@@ -1,6 +1,6 @@
 ---
 status: current
-updated: 2026-10-14
+updated: 2026-11-30
 ---
 
 # Testing
@@ -68,7 +68,8 @@ instead.
 | An output validator forbids a per-run `output_type` | The refusal is unconditional; an output function is named and shaped by its single parameter, its `ModelRetry` spends the `output` budget and arrives as a `RetryPromptPart`, its docstring becomes the tool's description, a sole output type is named `final_result`, and a function of several parameters is offered as an object of exactly those parameters with its `ModelRetry` spending the `output` budget too |
 
 **`integration` proves the wire, not the logic.** One happy path per external
-seam: `web_search` against real Tavily returning real `Source`s, and one short
+seam: `web_search` against real Tavily returning real `Source`s and Tavily's
+real credit count, and one short
 run against a real provider. If an edge case is being tested here it is in the
 wrong tier — the point is to catch the failures a fake cannot have, which are a
 moved API shape, a changed auth flow, a response that no longer parses.
@@ -338,9 +339,11 @@ The unit tests for `web_search` monkeypatch the Tavily client class in the modul
 that defines the tool, and drive the real factory. What they assert is the
 mapping [`evidence.md`](./evidence.md#the-default-tool) specifies — `url` to
 `reference`, `title` to `label`, `content` to `content`, and `score`, `id`,
-`raw_content`, `favicon`, and the top-level `answer` dropped — together with the
-paths a live service will not produce on demand: an empty result set, a missing
-field, a non-`200`, a timeout.
+`raw_content`, `favicon`, and the top-level `answer` dropped — and the cost
+[`cost.md`](./cost.md#the-default-tools-cost) specifies, credits times
+`credit_price`, together with the paths a live service will not produce on
+demand: an empty result set, a missing field, a response with no `usage`, a
+non-`200`, a timeout.
 
 **The public factory does not grow a seam for the tests.**
 [`evidence.md`](./evidence.md) fixes the signature as `web_search(api_key=...)`,

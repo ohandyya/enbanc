@@ -429,7 +429,9 @@ search `web_search` makes.
 **`credit_price` is the caller's**, because what a credit costs depends on the
 Tavily plan, and `enbanc` cannot know it. `Decimal("0.008")` is an assumed
 price per credit, not one `enbanc` checks; `credit_price=Decimal(0)` reports
-nothing.
+nothing. A `credit_price` that is not a price — negative, non-finite, not a
+number — is refused when the factory is called, by the rule a reported cost is
+held to, rather than at the first search.
 
 **A failed search is charged only if a price is declared.** A `web_search` that
 times out returned nothing, so it reported nothing. Declare the price on the

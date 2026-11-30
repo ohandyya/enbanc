@@ -20,6 +20,7 @@ import os
 import sys
 from decimal import Decimal
 
+from pydantic_ai import Tool
 from pydantic_ai.models import infer_model
 from pydantic_ai.usage import UsageLimits
 
@@ -88,10 +89,20 @@ def cited_pages(hearing: Hearing[OffersHookah], side: OffersHookah) -> list[str]
     return list(pages)
 
 
+# What a Tavily credit costs on your plan. `web_search` reports each search's credits times
+# this; declared on the `Tool` as well, it charges a search that timed out, which reported
+# nothing. Set it to your plan's price.
+TAVILY_CREDIT_PRICE = Decimal("0.008")
+
+
 async def main() -> list[Hearing[OffersHookah]]:
     model = infer_model(os.environ.get("ENBANC_MODEL", "openai:gpt-6-luna"))
     tavily_key = os.environ.get("TAVILY_API_KEY") or sys.exit("Set TAVILY_API_KEY to run this.")
-    search = web_search(api_key=tavily_key, max_results=3)
+    search = Tool(
+        web_search(api_key=tavily_key, max_results=3, credit_price=TAVILY_CREDIT_PRICE),
+        timeout=15.0,
+        metadata={"cost": TAVILY_CREDIT_PRICE},
+    )
 
     tribunal = Tribunal(
         question="Does the business in this case offer hookah to its customers?",

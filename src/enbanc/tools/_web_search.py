@@ -1,27 +1,37 @@
-"""The default tool: web search through Tavily, returning `Source`.
+"""The default tool: web search through Tavily, returning `Source` and what it cost.
 
 A factory closing over one client, returning a plain async function — Step 3 of
 `docs/design/evidence.md` ("Adding your own tool") with nothing added. That is the whole
 point of the shape: the tool `enbanc` ships and the tool you write are the same kind of
 object, and there is no privileged path for a built-in.
 
-What it knows is the mapping and nothing else. The ledger that turns a `Source` into a
-citable exhibit is the tribunal's, and this module has never heard of a proceeding.
+What it knows is the mapping and Tavily's price, and nothing else. The ledger that turns a
+`Source` into a citable exhibit is the tribunal's, and so is the sum a reported cost goes
+into; this module has never heard of a proceeding.
 
 See `docs/design/evidence.md` ("The default tool") for the field mapping and what is
-deliberately dropped, and
+deliberately dropped, `docs/design/cost.md` ("The default tool's cost") and
+`docs/decisions/0048-web-search-reports-what-tavily-charged.md` for the cost, and
 `docs/decisions/0018-the-search-client-is-a-core-dependency.md` for why Tavily's own SDK
 rather than PydanticAI's `tavily_search_tool`.
 """
 
 from collections.abc import Awaitable, Callable
+from decimal import Decimal
 
+from pydantic_ai import ToolReturn
 from tavily import AsyncTavilyClient
 
+from .._cost import COST_KEY, as_cost
 from .._evidence import Source
 
+#: What a response with no `usage` is charged: the basic search this tool makes.
+_FALLBACK_CREDITS = 1
 
-def web_search(api_key: str, *, max_results: int = 5) -> Callable[[str], Awaitable[list[Source]]]:
+
+def web_search(
+    api_key: str, *, max_results: int = 5, credit_price: Decimal = Decimal("0.008")
+) -> Callable[[str], Awaitable[ToolReturn]]:
     """Build a web search tool bound to a Tavily key.
 
         Advocate(tools=[web_search(api_key=...)])
@@ -32,12 +42,27 @@ def web_search(api_key: str, *, max_results: int = 5) -> Callable[[str], Awaitab
     participant whose context it exists to bound. Five rather than Tavily's own default of
     ten, for the reason `raw_content` is refused.
 
+    **Each search reports what Tavily charged**: the credits its response says it used, times
+    `credit_price`, as `ToolReturn(return_value=sources, metadata={"cost": ...})`. The price
+    is the caller's because it depends on their Tavily plan; `Decimal("0.008")` is assumed,
+    not checked, and `credit_price=Decimal(0)` reports nothing. A price that is not one —
+    negative, non-finite, not a number — is refused here, when the factory is called, rather
+    than at the first search.
+
     **Nothing is caught.** A Tavily error — a bad key, an exhausted quota, the SDK's own
     timeout — propagates, ends the round, and surfaces as `ProceedingFailed` with the
     original exception as `__cause__`. The bound belongs on the tool object the caller
     wraps, not in here: `Tool(web_search(api_key=...), timeout=15.0, max_retries=5)`. See
-    `docs/decisions/0020-tool-timeouts-ride-on-the-tool.md`.
+    `docs/decisions/0020-tool-timeouts-ride-on-the-tool.md`. A search that fails reports no
+    cost, so declare the price on that same `Tool` — `metadata={"cost": credit_price}` — to
+    have failed searches charged too. See
+    `docs/decisions/0047-a-failed-tool-call-is-charged-its-declared-price.md`.
     """
+    # Before the client, so a bad price builds nothing. `as_cost` is the rule a reported cost
+    # is held to anyway; applying it here moves the error from the first search to the line
+    # that wrote the price.
+    price = as_cost(credit_price)
+
     # One client per factory call, shared by every call the tool makes — the rule
     # evidence.md ("What tools may do") gives users, and the default tool is an example of
     # it rather than an exception to it. Constructing it here opens nothing: __init__ builds
@@ -51,9 +76,10 @@ def web_search(api_key: str, *, max_results: int = 5) -> Callable[[str], Awaitab
     # factory returning `async def _inner(...)` would put a tool called `_inner` in front of
     # the model — while docs/design/outcomes.md prints tool='web_search' and
     # reference='web_search(query="…")' throughout. Renaming this breaks the record.
-    async def web_search(query: str) -> list[Source]:
+    async def web_search(query: str) -> ToolReturn:
         """Search the web and return the results, most relevant first."""
-        response = await client.search(query, max_results=max_results)
+        # `include_usage` adds a top-level `usage` object and changes nothing in `results`.
+        response = await client.search(query, max_results=max_results, include_usage=True)
         sources: list[Source] = []
         for result in response.get("results", []):
             reference = result.get("url")
@@ -68,12 +94,18 @@ def web_search(api_key: str, *, max_results: int = 5) -> Callable[[str], Awaitab
                 # cannot be cited is not the thing the ledger was built to hold.
                 continue
             # `score`, `id`, `raw_content` and the top-level `answer` are dropped here by
-            # not being read. The request asked for none of them either: every
+            # not being read. The request asked for none of them either — it asks only for
+            # `usage`, which is read below and never ledgered: every
             # response-shaping parameter on `search` defaults to None and is stripped from
             # the body before it is sent, so the tool suppresses nothing — it declines to
             # ask. `raw_content` still arrives, as a null; a key whose value is None is
             # dropped by the same code that drops a key that never came.
             sources.append(Source(reference=reference, content=content, label=result.get("title")))
-        return sources
+        # No `usage`, or one without `credits`, means Tavily did not say — charged as the
+        # basic search this tool makes rather than as free, which would understate a budget.
+        credits = (response.get("usage") or {}).get("credits")
+        if credits is None:
+            credits = _FALLBACK_CREDITS
+        return ToolReturn(return_value=sources, metadata={COST_KEY: credits * price})
 
     return web_search
