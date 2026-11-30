@@ -3,8 +3,8 @@
 `docs/design/cost.md`. Model cost is PydanticAI's — it prices every response with genai-prices
 and accumulates into `RunUsage.cost` — so nothing here prices a model. What is here is the
 half `enbanc` owns: reading a tool's price out of PydanticAI's own `metadata` vocabulary,
-refusing one that is not a price, and adding the two kinds of spend into one figure that is
-`None` whenever it cannot be the whole figure.
+refusing one that is not a price, and adding the two kinds of spend into one figure: what
+has been spent that can be priced.
 
 See `docs/decisions/0044-a-tool-call-reports-or-declares-its-cost.md` and
 `docs/decisions/0045-tool-cost-is-reported-beside-usage.md`.
@@ -69,20 +69,18 @@ def tool_cost_of(tool_cost_by_advocate: Mapping[Any, Decimal]) -> Decimal:
     return sum(tool_cost_by_advocate.values(), Decimal(0))
 
 
-def total_cost(usage_by_participant: Mapping[Any, RunUsage], tool_cost: Decimal) -> Decimal | None:
-    """Every participant's model cost plus `tool_cost` — or `None` if that is not known.
+def total_cost(usage_by_participant: Mapping[Any, RunUsage], tool_cost: Decimal) -> Decimal:
+    """Every participant's model cost that is known, plus `tool_cost` — what has been spent.
 
-    **`None` when any participant that made a request has `cost=None`.** That is stricter than
-    `RunUsage` addition, which treats a `None` as zero and so reports the priced participants
-    as though they were all of them. **A participant that made no request spent nothing** —
-    an advocate cancelled before its first request holds a `RunUsage` of zeroes with
-    `cost=None` — and counts as zero. See `docs/design/cost.md` ("The total").
+    **A participant whose `cost` is `None` adds nothing**, whether it made requests or not:
+    the total is the spend that can be priced, and the breakdown names who could not be. That
+    is `RunUsage` addition's own reading of `None`, and it is deliberate — money already spent
+    is counted even when the whole of it cannot be. A caller who needs to know the figure is
+    complete checks `usage_by_participant` for a `cost` of `None` on a participant that made
+    requests. See `docs/design/cost.md` ("The total").
     """
     total = tool_cost
     for usage in usage_by_participant.values():
-        if usage.cost is None:
-            if usage.requests:
-                return None
-            continue
-        total += usage.cost
+        if usage.cost is not None:
+            total += usage.cost
     return total

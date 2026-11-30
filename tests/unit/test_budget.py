@@ -272,4 +272,4 @@ async def test_an_unpriced_model_still_warns_and_the_tool_spend_is_enforced(
     assert hearing.outcome == Undecided(reason="budget")
     assert hearing.rounds == 1
     assert hearing.tool_cost == Decimal("0.30")
-    assert hearing.cost is None
+    assert hearing.cost == Decimal("0.30")  # the models are unpriced, so the tools alone

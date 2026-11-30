@@ -750,7 +750,7 @@ class Hearing(BaseModel, Generic[VerdictT]):
     tool_cost_by_advocate: dict[VerdictT, Decimal] = {}
     usage: RunUsage              # computed; the sum of the breakdown, see below
     tool_cost: Decimal           # computed; the sum of tool_cost_by_advocate
-    cost: Decimal | None         # computed; models plus tools, None if a model is unpriced
+    cost: Decimal                # computed; models plus tools, a floor if a model is unpriced
     rounds: int
 ```
 
@@ -950,7 +950,7 @@ class ProceedingFailed(EnbancError, Generic[VerdictT]):
     tool_cost_by_advocate: Mapping[VerdictT, Decimal]
     usage: RunUsage
     tool_cost: Decimal
-    cost: Decimal | None
+    cost: Decimal
 ```
 
 **No provider exception reaches you bare.** An unreachable model, an advocate
@@ -1066,7 +1066,7 @@ hearing.usage                     # pydantic_ai.usage.RunUsage — models, judge
 hearing.usage_by_participant      # dict[VerdictT | Literal["judge"], RunUsage]
 hearing.tool_cost                 # Decimal — every advocate's tool calls
 hearing.tool_cost_by_advocate     # dict[VerdictT, Decimal]
-hearing.cost                      # Decimal | None — models plus tools
+hearing.cost                      # Decimal — models plus tools, what could be priced
 ```
 
 `enbanc` defines no usage type of its own, for the same reason it does not parse

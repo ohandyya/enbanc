@@ -37,23 +37,23 @@ same pair, the same rules, as usage:
 - On `Hearing` the field defaults to an empty mapping, so a hearing serialized
   by `0.1.x` still validates.
 
-**Both also gain a computed `cost: Decimal | None`, the total**: every
-participant's model cost plus `tool_cost`. It is `None` when any participant
-that made a request has `cost=None` — stricter than `usage.cost`, which is
-`None` only when no participant could be priced. A participant that made no
-request spent nothing and counts as zero.
+**Both also gain a computed `cost: Decimal`, the total**: every
+participant's model cost plus `tool_cost`. A participant whose `cost` is `None`
+adds nothing, so the total is what could be priced — a floor, never `None`. It
+equals `(usage.cost or Decimal(0)) + tool_cost`, and the breakdown names who is
+missing.
 
 ## Consequences
 
 - "What did the searches cost, and whose were they?" is one attribute read,
   and is answered in the same shape as the model question beside it.
-- "What did this proceeding cost?" is one attribute read too, and a number
-  there is the whole number.
+- "What did this proceeding cost?" is one attribute read too, and the number is
+  everything that could be priced.
 - `usage.cost` keeps meaning model spend, with its `None` intact.
-- `cost` is `None` more often than `usage.cost`: one unpriced participant is
-  enough. A caller who wants a floor anyway writes
-  `(usage.cost or Decimal(0)) + tool_cost`, and the breakdown names who is
-  missing.
+- `cost` can understate the true spend, and with every model unpriced and no
+  priced tool it is `Decimal("0")`, which reads as free. A caller who needs to
+  know the figure is complete checks `usage_by_participant` for a `cost` of
+  `None` on a participant that made requests.
 - There are three cost figures on a `Hearing`. They are all computed from the
   two breakdowns, so none can disagree with another.
 - An empty `tool_cost_by_advocate` on a loaded `Hearing` means *not recorded*,
@@ -79,8 +79,10 @@ request spent nothing and counts as zero.
   when read from the caller's side: "what did it cost in total?" is the
   question a user asks first, and every caller writing the line would have to
   rediscover that `usage.cost` silently omits a partly-unpriced bench.
-- **A total that is always a `Decimal`**, treating an unpriced model as free.
-  Never `None`, and exactly the figure that looks complete and is not.
+- **A total that is `None` when any participant that made a request is
+  unpriced.** Proposed and built first: a number there would be the whole
+  number. Reversed before merge, because money already spent should be counted
+  rather than withheld, and the breakdown already names who is missing.
 - **A total that is `None` only when `usage.cost` is.** Simpler to state, but it
   inherits `usage.cost`'s blind spot: one unpriced participant among priced
   ones vanishes from the sum.

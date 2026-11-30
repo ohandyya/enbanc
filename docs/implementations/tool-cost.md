@@ -33,7 +33,7 @@ PR's share of it is moving the usage prose into [`cost.md`](../design/cost.md).
   so the accumulator cannot be a value field on it.
 - **Reporting.** `Hearing.tool_cost_by_advocate` (defaulting to `{}` so a
   `0.1.x` hearing still loads), computed `tool_cost`, and the computed total
-  `cost: Decimal | None` per [`cost.md` § The total](../design/cost.md#the-total);
+  `cost: Decimal` per [`cost.md` § The total](../design/cost.md#the-total);
   the same three on `ProceedingFailed`.
 - **The budget.** `_budget_spent` checks a total whose `cost` includes tool
   spend, with the unpriceable-model warning read before it is added.
@@ -81,8 +81,8 @@ Nothing open. It changes work that has merged:
 
 - `src/enbanc/_cost.py` — **new**, named for `cost.md`: `as_cost` (what a cost must
   be), `cost_in` (a cost read out of `metadata`, or `None`), `tool_cost_of` and
-  `total_cost` (the total, `None` when a participant that made a request is
-  unpriced). Imports nothing from `enbanc`, so both `_hearing` and `_errors` can.
+  `total_cost` (the total: what could be priced, an unpriced participant adding
+  nothing). Imports nothing from `enbanc`, so both `_hearing` and `_errors` can.
 - `src/enbanc/_ledgering.py` — `Ledgering.tool_costs`, the proceeding's dict;
   `call_tool` reads the declared price first, unwraps a `ToolReturn` with
   `_unwrapped`, and charges in a `finally`.
@@ -105,8 +105,8 @@ Nothing open. It changes work that has merged:
   `ToolReturn` unwrapping and its `TypeError`, every *What a cost must be* case,
   and accumulation across runs and advocates. Through a proceeding: the per-
   advocate breakdown, `cost` priced and unpriced, and a `ProceedingFailed`.
-- `tests/unit/test_hearing.py` — the total's `None` rule and its zero-request
-  exception, the round trip, and a `0.1.x` hearing still loading.
+- `tests/unit/test_hearing.py` — the total's unpriced-participant rule and its zero-request
+  case, the round trip, and a `0.1.x` hearing still loading.
 - `tests/unit/test_errors.py` — the new fields, and the kwarg's default.
 - `tests/unit/test_budget.py` — a budget counting tool spend, and the warning
   firing once with priced tools and an unpriced model.

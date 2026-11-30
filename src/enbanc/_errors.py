@@ -133,7 +133,7 @@ class ProceedingFailed(EnbancError, Generic[VerdictT]):
         return tool_cost_of(self.tool_cost_by_advocate)
 
     @property
-    def cost(self) -> Decimal | None:
-        """Everything spent before the failure, models plus tools — or `None` if a participant
-        that made a request could not be priced. A floor, as `usage` is."""
+    def cost(self) -> Decimal:
+        """Everything spent before the failure that could be priced, models plus tools. A
+        floor, as `usage` is, and a participant whose `cost` is `None` adds nothing."""
         return total_cost(self.usage_by_participant, self.tool_cost)

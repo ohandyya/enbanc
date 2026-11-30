@@ -128,12 +128,13 @@ class Hearing(BaseModel, Generic[VerdictT]):
 
     @computed_field
     @property
-    def cost(self) -> Decimal | None:
-        """Everything the proceeding spent, in USD: every model plus every tool.
+    def cost(self) -> Decimal:
+        """Everything the proceeding spent that could be priced, in USD: models plus tools.
 
-        **`None` when any participant that made a request could not be priced** — stricter
-        than `usage.cost`, which sums whichever participants could be. A total that silently
-        leaves one out is the misreading `None` exists to prevent. The floor, when a caller
-        wants one anyway, is `(usage.cost or Decimal(0)) + tool_cost`.
+        **A `Decimal`, never `None`, and a floor when a model could not be priced**: a
+        participant whose `cost` is `None` adds nothing, because money already spent is
+        counted even when not all of it can be. To know the figure is complete, check
+        `usage_by_participant` for a `cost` of `None` on a participant that made requests —
+        the breakdown names who is missing.
         """
         return total_cost(self.usage_by_participant, self.tool_cost)

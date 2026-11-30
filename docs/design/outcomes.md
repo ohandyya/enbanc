@@ -307,7 +307,7 @@ Hearing(
         details={},
     ),
     tool_cost=Decimal('0'),
-    cost=None,                                   # the usage rows above carry no price
+    cost=Decimal('0'),                           # the usage rows above carry no price: they add nothing
     rounds=2,
 )
 ```
@@ -393,10 +393,11 @@ cheaper one?"
 Add the four and you get `requests=11`, `input_tokens=61402`: the total is
 derived, so it cannot drift from its parts.
 
-**Tool cost is `Decimal('0')` for every advocate, and `cost` is `None`.**
+**Tool cost is `Decimal('0')` for every advocate, and so is `cost`.**
 Neither `psql` nor this `web_search` states a price, so every call is free
-rather than unknown; and the usage rows carry no `cost`, so the total refuses to
-be a number it cannot vouch for. A tribunal that prices its tools and runs a
+rather than unknown; and the usage rows carry no `cost`, so they add nothing to
+the total. That zero is a floor, not a claim that the models were free. A
+tribunal that prices its tools and runs a
 model genai-prices knows reads a `Decimal` in both places — see
 [`cost.md`](./cost.md#reading-the-cost).
 

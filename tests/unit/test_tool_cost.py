@@ -427,10 +427,10 @@ async def test_the_total_is_models_plus_tools_when_every_model_is_priced(
     assert hearing.cost == Decimal("0.52")
 
 
-async def test_the_total_is_none_when_one_participant_is_unpriced(
+async def test_the_total_counts_what_is_priced_when_one_participant_is_unpriced(
     outcomes_kwargs: Kwargs, bench: Callable[..., Any], case: Case
 ) -> None:
-    """`usage.cost` sums the priced three and looks complete; `cost` refuses to."""
+    """The judge is unpriced; `cost` is the priced three plus the tools, the money spent."""
     kwargs = priced_bench(outcomes_kwargs(), Decimal("0.02"))
     approve, deny, refer = list(kwargs["verdicts"])
     costs = dict.fromkeys([approve, deny, refer], Decimal("0.10"))  # the judge is unpriced
@@ -440,8 +440,8 @@ async def test_the_total_is_none_when_one_participant_is_unpriced(
     hearing = await tribunal.hear(case)
 
     assert hearing.usage.cost == Decimal("0.40")
-    assert hearing.cost is None
-    assert (hearing.usage.cost or Decimal(0)) + hearing.tool_cost == Decimal("0.42")
+    assert hearing.cost == Decimal("0.42")
+    assert hearing.usage_by_participant["judge"].cost is None
 
 
 async def test_a_failure_carries_the_tool_cost_spent_before_it(
@@ -465,4 +465,4 @@ async def test_a_failure_carries_the_tool_cost_spent_before_it(
         refer: Decimal("0"),
     }
     assert failed.tool_cost == Decimal("0.02")
-    assert failed.cost is None  # `FunctionModel` is unpriced
+    assert failed.cost == Decimal("0.02")  # `FunctionModel` is unpriced, so only the tool counts

@@ -173,4 +173,4 @@ def test_a_failure_built_without_tool_cost_reports_none_recorded() -> None:
     failure = _failure()
     assert failure.tool_cost_by_advocate == {}
     assert failure.tool_cost == Decimal("0")
-    assert failure.cost is None  # both participants made requests, and neither was priced
+    assert failure.cost == Decimal("0")  # neither participant was priced, and no tool cost

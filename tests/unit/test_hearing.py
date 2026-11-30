@@ -227,19 +227,27 @@ def test_the_total_is_every_model_plus_every_tool() -> None:
     assert hearing.cost == Decimal("0.274")
 
 
-def test_the_total_is_none_when_a_participant_that_made_a_request_is_unpriced() -> None:
-    """`usage.cost` still reports the priced two and looks complete; `cost` will not."""
+def test_an_unpriced_participant_adds_nothing_and_the_total_is_what_was_priced() -> None:
+    """Money already spent is counted: the priced participants and the tools make the total,
+    and the unpriced participant names itself in the breakdown."""
     hearing = _priced(approve=Decimal("0.024"))
     hearing.usage_by_participant["judge"] = RunUsage(requests=2)
     assert hearing.usage.cost == Decimal("0.12")
-    assert hearing.cost is None
+    assert hearing.cost == Decimal("0.144")
+    assert hearing.usage_by_participant["judge"].cost is None
 
 
-def test_a_participant_that_made_no_request_counts_as_zero_not_unpriced() -> None:
+def test_a_participant_that_made_no_request_adds_nothing() -> None:
     """An advocate cancelled before its first request holds zeroes and `cost=None`."""
     hearing = _priced()
     hearing.usage_by_participant[LoanDecision.DENY] = RunUsage()
     assert hearing.cost == Decimal("0.14")
+
+
+def test_the_total_is_zero_when_nothing_could_be_priced_and_no_tool_cost() -> None:
+    hearing = _priced()
+    hearing.usage_by_participant = {k: RunUsage(requests=1) for k in hearing.usage_by_participant}
+    assert hearing.cost == Decimal("0")
 
 
 def test_a_hearing_with_no_tool_spend_totals_its_models() -> None:

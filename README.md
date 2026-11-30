@@ -148,7 +148,7 @@ async def main() -> None:
     hearing.usage                   # model tokens and cost, judge plus advocates
     hearing.usage_by_participant    # the same spend, split by who incurred it
     hearing.tool_cost               # what the advocates' tools cost
-    hearing.cost                    # the total, models plus tools (None if a model is unpriced)
+    hearing.cost                    # the total, models plus tools: what could be priced
 
 asyncio.run(main())
 ```

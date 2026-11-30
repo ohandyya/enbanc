@@ -41,7 +41,8 @@ tool written for `0.1.x` keeps working unchanged.
 
 **Each is reported on its own, and `hearing.cost` is their total.** The two
 differ in what "unknown" means, so the total has to say what an unpriced model
-does to it — see [The total](#the-total).
+does to it: it adds nothing, and the breakdown names it — see
+[The total](#the-total).
 
 ## Reading the cost
 
@@ -76,12 +77,12 @@ as zero. See [What tools cost](#what-tools-cost) and
 ### What did the proceeding cost in total?
 
 ```python
-hearing.cost                                    # Decimal('0.2472') — models plus tools, or None
+hearing.cost                                    # Decimal('0.2472') — models plus tools
 ```
 
 **`hearing.cost` is everything the proceeding spent**: every participant's model
-cost plus every advocate's tool cost. **It is `None` when any participant's
-model could not be priced**, because then the true total is not known. See
+cost plus every advocate's tool cost. **A model that could not be priced adds
+nothing**, so the total is what could be priced: a floor, never `None`. See
 [The total](#the-total).
 
 ## What models cost
@@ -347,7 +348,7 @@ having no tool spend recorded — not as having every advocate at zero.
 ## The total
 
 ```python
-hearing.cost        # Decimal | None, USD — every model plus every tool
+hearing.cost        # Decimal, USD — every model plus every tool
 ```
 
 **`hearing.cost` is the answer to "what did this proceeding cost?"** It is the
@@ -355,26 +356,23 @@ model cost of every participant plus `tool_cost`, computed from the two
 breakdowns rather than stored, so it cannot disagree with them.
 `ProceedingFailed.cost` is the same, over what was spent before the failure.
 
-**It is `None` if any participant's model was unpriced** — any entry in
-`usage_by_participant` whose `cost` is `None` after it made at least one
-request. This is stricter than `usage.cost`, which is `None` only when *no*
-participant could be priced and otherwise sums the ones that could. A total
-that silently leaves out one participant's model spend is the misreading this
-document exists to prevent, so the total refuses to be a number when it cannot
-be the whole number.
+**It is the spend that could be priced, and it is never `None`.** A participant
+whose `cost` is `None` adds nothing, whether or not it made requests: money
+already spent is counted even when not all of it can be. This is the same
+reading of `None` that adding `RunUsage`s makes, so `cost` equals
+`(usage.cost or Decimal(0)) + tool_cost`, kept as an attribute because it is the
+question a caller asks first.
 
-**A participant that made no request spent nothing**, so it is not unpriced: an
-advocate cancelled before its first request, on a `ProceedingFailed`, holds a
-`RunUsage` of zeroes with `cost=None`, and counts as zero here.
-
-**When it is `None`, the floor is one line**, and the breakdown says who is
-missing:
+**The cost of that is a floor that looks like a figure.** With an unpriced model
+the total understates the true spend, and with every model unpriced and no
+priced tool it is `Decimal("0")`, which reads as free. The breakdown is where
+that shows, so a caller who needs to know the figure is complete checks it:
 
 ```python
-if hearing.cost is None:
-    floor = (hearing.usage.cost or Decimal(0)) + hearing.tool_cost
-    unpriced = [p for p, u in hearing.usage_by_participant.items()
-                if u.cost is None and u.requests]
+unpriced = [p for p, u in hearing.usage_by_participant.items()
+            if u.cost is None and u.requests]
+if unpriced:
+    ...  # hearing.cost is a floor; `unpriced` says who is missing
 ```
 
 **`usage.cost` and `tool_cost` stay**, because "what did the models cost?" and
@@ -396,8 +394,8 @@ tokens with the searches on top. See
 **The check is the one [`execution.md`](./execution.md#the-budget-check) already
 runs at each round boundary**, against a total whose `cost` has the tool cost
 added: the model cost, counted as zero when it is `None`, plus `tool_cost`. That
-is the floor, not [`hearing.cost`](#the-total): a limit has to enforce what it
-can see, and refusing to enforce because one model is unpriced would let the
+is the same floor as [`hearing.cost`](#the-total), and a limit has to enforce
+what it can see: refusing to enforce because one model is unpriced would let the
 priced spend run unchecked. When
 there is no tool spend the total is what it was, `None` included. Nothing else
 about the budget moves — it still stops the proceeding between rounds, never
